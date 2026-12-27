@@ -1,6 +1,6 @@
 [package]
 name = "tab3-web"
-version = "0.5.13"
+version = "0.5.14"
 edition = "2024"
 description = "Pannello web di configurazione del Samsung SM-T310 (postmarketOS)"
 

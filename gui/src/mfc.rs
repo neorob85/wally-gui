@@ -137,6 +137,12 @@ struct Stateful {
     scratch: Vec<u8>,
 }
 
+/// C'è un decoder H.264 hardware?
+#[allow(dead_code)] // non usata dagli esempi
+pub fn present() -> bool {
+    find().is_ok()
+}
+
 /// Primo decoder H.264 del sistema; vero = stateless.
 fn find() -> Result<(File, String, bool), String> {
     let mut names: Vec<_> = std::fs::read_dir("/dev").map_err(|e| e.to_string())?.flatten().map(|d| d.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("video")).collect();

@@ -1,4 +1,4 @@
-//! Telecamere: video dal vivo (RTSP, H.264 decodificato in hardware) con audio, oppure immagini a
+//! Telecamere: video dal vivo (RTSP, H.264 decodificato in hardware o con la CPU) con audio, oppure immagini a
 //! intervalli (JPEG via HTTP; se non c'è, un fotogramma del flusso).
 //!
 //! Ogni telecamera visibile ha un thread suo, che lascia l'ultima immagine in `Shared`; il thread
@@ -8,10 +8,7 @@
 use crate::audio;
 use crate::cameras::{Camera, encode};
 use crate::h264;
-#[cfg(feature = "kms")]
-use crate::mfc::{Decoder, Frame};
-#[cfg(not(feature = "kms"))]
-use crate::decoder_pc::{Decoder, Frame};
+use crate::decoder::{Decoder, Frame};
 use futures_util::StreamExt;
 use retina::client::{Credentials, PlayOptions, Session, SessionOptions, SetupOptions, TcpTransportOptions, Transport};
 use retina::codec::{CodecItem, FrameFormat, ParameterSetInsertion, ParametersRef, aac, h26x};

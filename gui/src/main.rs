@@ -15,8 +15,8 @@ mod audio;
 mod camera;
 mod cameras;
 mod config;
-#[cfg(not(feature = "kms"))]
-mod decoder_pc;
+mod decoder;
+mod ffmpeg;
 mod h264;
 mod hud;
 mod layout;
@@ -539,7 +539,11 @@ fn write_state_file(st: &State) {
 }
 
 /// Immagine PNG dello schermo, chiesta dal pannello web con il file `shot.request`.
-fn screenshot(ui: &AppWindow) -> Result<Vec<u8>, String> {
+fn screenshot(ui: &AppWindow, renderer: &str) -> Result<Vec<u8>, String> {
+    // Slint 1.19.1: con il renderer software e lo schermo di traverso take_snapshot va in panic
+    if renderer == "CPU" && matches!(std::env::var("SLINT_KMS_ROTATION").as_deref(), Ok("90" | "270")) {
+        return Err("non disponibile con lo schermo ruotato di 90° o 270° e il renderer software".into());
+    }
     let veil = ui.get_screen_off();
     ui.set_screen_off(false); // a schermo spento si vedrebbe solo il velo nero
     let shot = ui.window().take_snapshot();
@@ -920,7 +924,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let request = cache_dir().join("shot.request");
             if request.exists() {
                 let _ = std::fs::remove_file(&request);
-                let res = match screenshot(&ui) {
+                let res = match screenshot(&ui, renderer) {
                     Ok(png) => write_atomic("shot.png", &png),
                     Err(e) => write_atomic("shot.error", e.as_bytes()),
                 };

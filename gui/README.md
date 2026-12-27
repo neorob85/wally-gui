@@ -19,7 +19,8 @@ App Rust + [Slint](https://slint.dev) 1.19 che disegna **direttamente su DRM/KMS
 | `src/config.rs` | lettura di `~/.config/tab3-gui/config.toml` |
 | `src/cameras.rs` | formato di `cameras.json` (**usato anche dal pannello web**) |
 | `src/camera.rs` | telecamere: RTSP, immagine singola HTTP, nuovi tentativi, prova dal pannello |
-| `src/mfc.rs` | decodifica H.264 con il chip video, V4L2: decoder *stateful* (`s5p-mfc` del SM-T310) o *stateless* (Hantro dei Rockchip, Miia MT-101; request API), scelto da solo; `src/decoder_pc.rs` la sostituisce sul PC con ffmpeg |
+| `src/mfc.rs` | decodifica H.264 con il chip video, V4L2: decoder *stateful* (`s5p-mfc` del SM-T310) o *stateless* (Hantro dei Rockchip, Miia MT-101; request API), scelto da solo |
+| `src/ffmpeg.rs`, `src/decoder.rs` | decodifica H.264 con la CPU (programma `ffmpeg`), sul PC e sui tablet senza decoder hardware (Lenovo TB-7305X); `decoder.rs` sceglie tra i due |
 | `src/h264.rs` | intestazioni H.264: SPS riscritto per il video senza ritardo; per i decoder stateless SPS, PPS, fette, POC e riferimenti |
 | `src/ages.rs` | da quanto tempo un valore è aggiornato o non cambia (orari in `~/.cache/tab3-gui/ages.json`) |
 | `src/audio.rs` | uscita audio ALSA senza librerie, regolatori presi dal profilo UCM |
@@ -252,6 +253,10 @@ intero resta attiva solo la telecamera ingrandita.
 - Ritardo del video: molte telecamere non dichiarano che le immagini arrivano in ordine, e il decoder ne tratteneva 16
   (un secondo a 15 fps). `src/h264.rs` completa l'intestazione e ne resta in sospeso una sola; se arrivano immagini B
   si torna all'intestazione originale. `examples/prova_ritardo.rs` misura il ritardo di decoder, rete e telecamera.
+- Con il renderer software e lo schermo a 90° o 270° l'immagine dello schermo nel pannello non è disponibile (limite di Slint 1.19.1).
+- Senza decoder hardware (dalla 0.5.14, Lenovo TB-7305X) serve il pacchetto `ffmpeg` (`apk add ffmpeg`): un processo per
+  telecamera. Misure sul TB-7305X (Cortex-A53 a 950 MHz, un core): 640×360 ~72 immagini al secondo, 720p ~19, 1080p ~12.
+  Usare il flusso secondario.
 - Prove sul tablet: `examples/prova_mfc.rs` (decodifica) e `examples/prova_audio.rs` (altoparlante).
 - Decoder stateless (26/12, Miia MT-101, RK3066): il kernel non legge il flusso, quindi `h264.rs`
   gli passa SPS, PPS, i campi della fetta, l'ordine delle immagini (POC, tipi 0/1/2) e

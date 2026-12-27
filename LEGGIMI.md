@@ -6,7 +6,7 @@ Questa cartella contiene il codice di due programmi:
 - **`tab3-web`**: il pannello web di configurazione e aggiornamento, in `webserver/`.
 
 Insieme formano il firmware "tab3". Lo stesso codice gira su più tablet: oggi su smt310 (Samsung
-SM-T310) e su MT-101 (Miia, RK3066). La cartella non dipende da nessuno dei due progetti: contiene
+SM-T310), su MT-101 (Miia, RK3066) e su TB-7305X (Lenovo Tab M7, `~/tb7305x`). La cartella non dipende da nessuno dei due progetti: contiene
 anche gli strumenti e le librerie che servono per compilare.
 
 Origine: copiata il 27/12/2026 da `~/smt310/{gui,webserver}`, versione 0.5.11, quella pubblicata.

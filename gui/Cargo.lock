@@ -4472,7 +4472,7 @@ dependencies = [
 
 [[package]]
 name = "tab3-gui"
-version = "0.5.12"
+version = "0.5.13"
 dependencies = [
  "futures-util",
  "http-auth",

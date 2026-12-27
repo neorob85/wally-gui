@@ -177,7 +177,8 @@ Novità della 0.2 (impostabili dal pannello web, sezioni *App grafica* e *Scherm
 - **schede**: automatiche (una per area della discovery) o personalizzate (`[[ui.tabs]]`), scheda «Altro»;
 - **entità nascoste** (`ui.hidden_entities`) e **nomi personalizzati** (`ui.names`);
 - **schermo**: spegnimento dopo `display.screen_off_secs` senza tocchi, riaccensione al tocco (il
-  primo tocco non attiva comandi) o con il tasto di accensione, che lo spegne anche subito;
+  primo tocco non attiva comandi) o con il tasto di accensione, che lo spegne anche subito. Touchscreen e tasti si riconoscono
+  dalle capacità dichiarate in `/sys/class/input` (multitocco, accensione, volume) oltre che dal nome (dalla 0.5.13);
   luminosità `display.brightness`, rotazione `display.rotation` (0/90/180/270);
 - file `~/.cache/tab3-gui/state.json` con entità e stato MQTT, letto dal pannello web.
 

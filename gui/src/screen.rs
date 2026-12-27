@@ -19,6 +19,27 @@ pub enum Input {
 const EV_KEY: u16 = 1;
 const KEY_POWER: u16 = 116;
 
+const KEY_VOLUMEDOWN: u16 = 114;
+const KEY_VOLUMEUP: u16 = 115;
+const ABS_MT_POSITION_X: u16 = 0x35;
+
+/// Bit `n` di una maschera di /sys/class/input/*/device/capabilities: parole esadecimali grandi
+/// quanto un `long` (del processo, non del kernel), la più significativa per prima.
+fn has_bit(mask: &str, n: u16) -> bool {
+    let (word, bit) = (n as usize / usize::BITS as usize, n as usize % usize::BITS as usize);
+    mask.split_whitespace().rev().nth(word).and_then(|w| usize::from_str_radix(w, 16).ok()).is_some_and(|w| w >> bit & 1 == 1)
+}
+
+/// Touchscreen e tasti del tablet, riconosciuti da ciò che sanno fare: il nome cambia da un
+/// modello all'altro («generic ft5x06 (82)» e «mtk-pmic-keys» sul Lenovo TB-7305X).
+fn is_user_input(name: &str, abs: &str, key: &str) -> bool {
+    let name = name.to_lowercase();
+    name.contains("touch")
+        || name.contains("gpio-keys")
+        || has_bit(abs, ABS_MT_POSITION_X)
+        || [KEY_POWER, KEY_VOLUMEDOWN, KEY_VOLUMEUP].iter().any(|k| has_bit(key, *k))
+}
+
 /// Avvia un thread per ogni touchscreen/tastiera trovato.
 pub fn watch_input(tx: Sender<Input>) {
     let Ok(dir) = std::fs::read_dir("/sys/class/input") else { return };
@@ -28,8 +49,8 @@ pub fn watch_input(tx: Sender<Input>) {
             continue;
         }
         let dev_name = std::fs::read_to_string(d.path().join("device/name")).unwrap_or_default();
-        let lower = dev_name.to_lowercase();
-        if !(lower.contains("touch") || lower.contains("gpio-keys")) {
+        let caps = |f: &str| std::fs::read_to_string(d.path().join("device/capabilities").join(f)).unwrap_or_default();
+        if !is_user_input(&dev_name, &caps("abs"), &caps("key")) {
             continue;
         }
         let path = format!("/dev/input/{name}");
@@ -126,5 +147,27 @@ pub fn touch_matrix(rotation: u32) -> Option<[f32; 6]> {
         180 => Some([-1.0, 0.0, 1.0, 0.0, -1.0, 1.0]),
         270 => Some([0.0, -1.0, 1.0, 1.0, 0.0, 0.0]),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Valori letti sul Lenovo TB-7305X da un processo a 32 bit.
+    #[test]
+    #[cfg(target_pointer_width = "32")]
+    fn ingressi_tb7305x() {
+        assert!(is_user_input("generic ft5x06 (82)", "2608000 3", "400 0 0 0 0 0 0 0 0 0 0"));
+        assert!(is_user_input("mtk-pmic-keys", "0", "100000 0 0 0"));
+        assert!(is_user_input("mt6779-keypad", "0", "c0000 0 0 0"));
+    }
+
+    #[test]
+    fn altri_ingressi() {
+        assert!(is_user_input("gpio-keys", "", ""));
+        assert!(is_user_input("MELFAS MMS114 Touchscreen", "", ""));
+        assert!(!is_user_input("Headset Jack", "0", "0")); // nessun tasto
+        assert!(!is_user_input("accelerometro", "7", "0")); // solo ABS_X/Y/Z
     }
 }

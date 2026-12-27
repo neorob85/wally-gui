@@ -1,8 +1,8 @@
 [package]
-name = "tab3-web"
-version = "0.5.14"
+name = "wally-web"
+version = "0.6.0"
 edition = "2024"
-description = "Pannello web di configurazione del Samsung SM-T310 (postmarketOS)"
+description = "Web panel to configure and update the Wally wall tablets (postmarketOS)"
 
 [dependencies]
 axum = { version = "0.8.9", features = ["ws", "multipart"] }
@@ -15,13 +15,13 @@ toml = "1"
 pty-process = { version = "0.5", features = ["async"] }
 ureq = { version = "3", default-features = false }
 sha2 = "0.11"
-rumqttc = { version = "0.25.1", default-features = false }   # ricerca dei dispositivi (rete locale, senza TLS)
+rumqttc = { version = "0.25.1", default-features = false }   # device search (local network, no TLS)
 flate2 = "1"
 tar = "0.4"
 futures-util = "0.3"
 base64 = "0.22"
-sha1 = "0.10"         # ONVIF: password cifrata nelle richieste
-roxmltree = "0.21"     # ONVIF: lettura delle risposte
+sha1 = "0.10"         # ONVIF: hashed password in the requests
+roxmltree = "0.21"     # ONVIF: reading the replies
 http-auth = "0.1.10"
 
 [profile.release]

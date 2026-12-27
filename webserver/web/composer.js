@@ -1,59 +1,60 @@
-/* tab3 · composer: disegna le schermate dell'app con il drag and drop.
-   Usa le funzioni di app.js (h, icon, card, modal, busy, GET, POST...).
-   L'anteprima (funzione drawTile) riproduce le proporzioni di gui/ui/app.slint. */
+/* Wally · composer: draws the screens of the app with drag and drop.
+   Uses the functions of app.js (h, icon, card, modal, busy, GET, POST...).
+   The preview (function drawTile) reproduces the proportions of gui/ui/app.slint. */
 "use strict";
 
-// --------------------------------------------------------------- tipi di elemento
+// --------------------------------------------------------------- widget types
 
-// size = dimensione iniziale in celle, min = minima leggibile sullo schermo
+// size = initial size in cells, min = smallest size still readable on the screen
 const WIDGETS = {
-  panel: { name: "Riquadro", icon: "layers", size: [23, 23], min: [6, 4], help: "Cornice con titolo, per raggruppare" },
-  button: { name: "Pulsante", icon: "press", size: [8, 5], min: [4, 4], help: "Invia un comando o apre una scheda" },
-  switch: { name: "Interruttore", icon: "power", size: [11, 5], min: [6, 4], help: "Acceso / spento" },
-  sensor: { name: "Sensore", icon: "gauge", size: [10, 5], min: [5, 4], help: "Mostra un valore" },
-  climate: { name: "Clima", icon: "thermo", size: [24, 16], min: [9, 7], help: "Temperatura, modo e ventola" },
-  lock: { name: "Serratura", icon: "lock", size: [12, 8], min: [10, 6], help: "Apri / chiudi" },
-  camera: { name: "Telecamera", icon: "camera", size: [18, 12], min: [7, 6], help: "Video dal vivo o immagini a intervalli" },
+  panel: { name: t("Panel"), icon: "layers", size: [23, 23], min: [6, 4], help: t("Frame with a title, to group widgets") },
+  button: { name: t("Button"), icon: "press", size: [8, 5], min: [4, 4], help: t("Sends a command or opens a tab") },
+  switch: { name: t("Switch"), icon: "power", size: [11, 5], min: [6, 4], help: t("On / off") },
+  sensor: { name: t("Sensor"), icon: "gauge", size: [10, 5], min: [5, 4], help: t("Shows a value") },
+  climate: { name: t("Climate"), icon: "thermo", size: [24, 16], min: [9, 7], help: t("Temperature, mode and fan") },
+  lock: { name: t("Lock"), icon: "lock", size: [12, 8], min: [10, 6], help: t("Open / close") },
+  camera: { name: t("Camera"), icon: "camera", size: [18, 12], min: [7, 6], help: t("Live video or images at intervals") },
 };
-// pulsanti già pronti per il tablet: l'app li esegue senza MQTT e chiede sempre conferma
+// ready-made buttons for the tablet: the app runs them without MQTT and always asks for confirmation
 const SYSTEM = [
-  { system: "reboot", name: "Riavvia", icon: "reboot", help: "Pulsante che riavvia il tablet" },
-  { system: "poweroff", name: "Spegni", icon: "power", help: "Pulsante che spegne il tablet" },
+  { system: "reboot", name: t("Restart"), icon: "reboot", help: t("Button that restarts the tablet") },
+  { system: "poweroff", name: t("Turn off"), icon: "power", help: t("Button that turns the tablet off") },
 ];
 const GRID = { land: [48, 24], port: [32, 44] };
-const MODE_LABEL = { auto: "Auto", off: "Spento", cool: "Freddo", heat: "Caldo", dry: "Deumid.", fan_only: "Ventola", heat_cool: "Caldo/Fr.", low: "Bassa", medium: "Media", high: "Alta" };
+// as the tablet shows them (gui/src/layout.rs): the preview stays in English like the app
+const MODE_LABEL = { auto: "Auto", off: "Off", cool: "Cool", heat: "Heat", dry: "Dry", fan_only: "Fan", heat_cool: "Heat/Cool", low: "Low", medium: "Medium", high: "High" };
 const MODE_ICON = { off: "power", cool: "snow", heat: "sun", dry: "drop", fan_only: "fan" };
 
-// campi MQTT da mostrare per ogni tipo: [chiave, etichetta, tipo, suggerimento]
+// MQTT fields to show for each type: [key, label, type, hint]
 const TOPIC = "topic", TEXT = "text", NUM = "num", LIST = "list";
-const F_AVAIL = [["availability_topic", "Topic di disponibilità", TOPIC, "facoltativo"], ["payload_not_available", "Valore «non disponibile»", TEXT, "offline"]];
+const F_AVAIL = [["availability_topic", t("Availability topic"), TOPIC, t("optional")], ["payload_not_available", t("«Not available» value"), TEXT, "offline"]];
 const FIELDS = {
   panel: [], camera: [],
-  button: [["command_topic", "Topic di comando", TOPIC], ["payload_press", "Valore da inviare", TEXT, "PRESS"], ...F_AVAIL],
-  switch: [["state_topic", "Topic di stato", TOPIC], ["json_key", "Campo JSON dello stato", TEXT, "vuoto se non è JSON"], ["command_topic", "Topic di comando", TOPIC],
-    ["payload_on", "Comando per accendere", TEXT, "ON"], ["payload_off", "Comando per spegnere", TEXT, "OFF"], ["state_on", "Stato «acceso»", TEXT, "come il comando"], ...F_AVAIL],
-  sensor: [["state_topic", "Topic di stato", TOPIC], ["json_key", "Campo JSON", TEXT, "vuoto se non è JSON"], ["unit", "Unità", TEXT, "°C, W, %…"], ["precision", "Decimali", NUM, "automatico"],
-    ["min", "Minimo indicatore", NUM, "senza indicatore"], ["max", "Massimo indicatore", NUM, "senza indicatore"], ...F_AVAIL],
-  lock: [["state_topic", "Topic di stato", TOPIC], ["json_key", "Campo JSON dello stato", TEXT, "vuoto se non è JSON"], ["command_topic", "Topic di comando", TOPIC],
-    ["payload_lock", "Comando per chiudere", TEXT, "LOCK"], ["payload_unlock", "Comando per aprire", TEXT, "UNLOCK"],
-    ["state_locked", "Stato «chiusa»", TEXT, "LOCKED"], ["state_unlocked", "Stato «aperta»", TEXT, "UNLOCKED"], ...F_AVAIL],
-  climate: [["current_topic", "Temperatura ambiente", TOPIC], ["target_state_topic", "Temperatura impostata (stato)", TOPIC], ["target_command_topic", "Temperatura impostata (comando)", TOPIC],
-    ["min", "Minima", NUM, "7"], ["max", "Massima", NUM, "35"], ["step", "Passo", NUM, "0,5"],
-    ["mode_state_topic", "Modo (stato)", TOPIC], ["mode_command_topic", "Modo (comando)", TOPIC], ["modes", "Modi disponibili", LIST, "auto, off, cool, heat"],
-    ["fan_state_topic", "Ventola (stato)", TOPIC], ["fan_command_topic", "Ventola (comando)", TOPIC], ["fan_modes", "Velocità disponibili", LIST, "auto, low, medium, high"],
-    ["action_topic", "Attività in corso", TOPIC, "facoltativo"], ...F_AVAIL],
+  button: [["command_topic", t("Command topic"), TOPIC], ["payload_press", t("Value to send"), TEXT, "PRESS"], ...F_AVAIL],
+  switch: [["state_topic", t("State topic"), TOPIC], ["json_key", t("JSON field of the state"), TEXT, t("empty if not JSON")], ["command_topic", t("Command topic"), TOPIC],
+    ["payload_on", t("Command to turn on"), TEXT, "ON"], ["payload_off", t("Command to turn off"), TEXT, "OFF"], ["state_on", t("«On» state"), TEXT, t("like the command")], ...F_AVAIL],
+  sensor: [["state_topic", t("State topic"), TOPIC], ["json_key", t("JSON field"), TEXT, t("empty if not JSON")], ["unit", t("Unit"), TEXT, "°C, W, %…"], ["precision", t("Decimals"), NUM, t("automatic")],
+    ["min", t("Gauge minimum"), NUM, t("no gauge")], ["max", t("Gauge maximum"), NUM, t("no gauge")], ...F_AVAIL],
+  lock: [["state_topic", t("State topic"), TOPIC], ["json_key", t("JSON field of the state"), TEXT, t("empty if not JSON")], ["command_topic", t("Command topic"), TOPIC],
+    ["payload_lock", t("Command to lock"), TEXT, "LOCK"], ["payload_unlock", t("Command to unlock"), TEXT, "UNLOCK"],
+    ["state_locked", t("«Locked» state"), TEXT, "LOCKED"], ["state_unlocked", t("«Unlocked» state"), TEXT, "UNLOCKED"], ...F_AVAIL],
+  climate: [["current_topic", t("Room temperature"), TOPIC], ["target_state_topic", t("Set temperature (state)"), TOPIC], ["target_command_topic", t("Set temperature (command)"), TOPIC],
+    ["min", t("f|Minimum"), NUM, "7"], ["max", t("f|Maximum"), NUM, "35"], ["step", t("Step"), NUM, "0.5".replace(".", DEC)],
+    ["mode_state_topic", t("Mode (state)"), TOPIC], ["mode_command_topic", t("Mode (command)"), TOPIC], ["modes", t("Available modes"), LIST, "auto, off, cool, heat"],
+    ["fan_state_topic", t("Fan (state)"), TOPIC], ["fan_command_topic", t("Fan (command)"), TOPIC], ["fan_modes", t("Available speeds"), LIST, "auto, low, medium, high"],
+    ["action_topic", t("Current activity"), TOPIC, t("optional")], ...F_AVAIL],
 };
 
-// --------------------------------------------------------------- stato
+// --------------------------------------------------------------- state
 
 let HUD_ICONS = null;
-// resta in memoria cambiando pagina, così le modifiche non salvate non si perdono
+// stays in memory when changing page, so unsaved changes are not lost
 let DRAFT = null;
-const CAM_SHOTS = {}; // ultima immagine di prova di ogni telecamera, per l'anteprima
+const CAM_SHOTS = {}; // last test image of each camera, for the preview
 
 const newId = () => "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const clone = (o) => JSON.parse(JSON.stringify(o));
-const emptyLayout = () => ({ version: 1, title: "CASA", theme: { mode: "dark", accent: "#00e5ff" }, grid: clone(GRID), pages: [{ name: "Panoramica", icon: "home", widgets: [] }] });
+const emptyLayout = () => ({ version: 1, title: "HOME", theme: { mode: "dark", accent: "#00e5ff" }, grid: clone(GRID), pages: [{ name: t("Overview"), icon: "home", widgets: [] }] });
 
 function svgEl(tag, attrs, ...children) {
   const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -65,7 +66,7 @@ function hudIcon(name, cls = "") {
   return svgEl("svg", { viewBox: "0 0 24 24", class: "i " + cls }, svgEl("path", { d: (HUD_ICONS && HUD_ICONS[name]) || "" }));
 }
 
-// --------------------------------------------------------------- anteprima (come app.slint)
+// --------------------------------------------------------------- preview (like app.slint)
 
 function themeColors(theme) {
   const n = parseInt(theme.accent.slice(1), 16), a = [n >> 16, (n >> 8) & 255, n & 255];
@@ -81,7 +82,7 @@ function themeColors(theme) {
 }
 
 let gradN = 0;
-/** Cornice con angoli tagliati. */
+/** Frame with cut corners. */
 function frame(w, hh, kind, C, s) {
   const [cut, m] = kind === "panel" ? [18 * s, 5 * s] : kind === "tile" || kind === "on" ? [13 * s, 5 * s] : [8 * s, 3 * s];
   const poly = (i, c) => `M${i + c} ${i}H${w - i - c}L${w - i} ${i + c}V${hh - i - c}L${w - i - c} ${hh - i}H${i + c}L${i} ${hh - i - c}V${i + c}Z`;
@@ -94,7 +95,7 @@ function frame(w, hh, kind, C, s) {
     kind === "panel" ? svgEl("path", { d: poly(m + 6 * s, cut - 2 * s), fill: "none", stroke: color, "stroke-width": 1, "stroke-opacity": .28 }) : null);
 }
 
-/** Piccolo aiuto per disporre testi, icone e cornici in pixel dentro un riquadro. */
+/** Small helper to lay out texts, icons and frames in pixels inside a box. */
 function painter(box, C, s) {
   const px = (v) => v + "px";
   return {
@@ -130,9 +131,9 @@ function painter(box, C, s) {
 const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
 
 let measurer = null;
-const textWidth = (t, size, bold) => { measurer = measurer || document.createElement("canvas").getContext("2d"); measurer.font = `${bold ? 700 : 400} ${size}px "Tab3 Sans"`; return measurer.measureText(t).width; };
+const textWidth = (t, size, bold) => { measurer = measurer || document.createElement("canvas").getContext("2d"); measurer.font = `${bold ? 700 : 400} ${size}px "Wally Sans"`; return measurer.measureText(t).width; };
 
-/** Disegna un elemento con valori di esempio. W e H in pixel dello schermo del tablet. */
+/** Draws a widget with sample values. W and H in pixels of the tablet screen. */
 function drawTile(box, w, W, H, C, s) {
   const p = painter(box, C, s), b = w.bind || {}, title = w.title || "";
   const range = b.min != null && b.max != null && b.max > b.min;
@@ -146,13 +147,13 @@ function drawTile(box, w, W, H, C, s) {
     const bare = w.no_icon, row = wide || bare, lead = wide && !bare;
     if (!bare) p.icon(ic, wide ? H * .24 : (W - i) / 2, wide ? (H - i) / 2 : H * .16, i, C.accentText);
     const x = lead ? H * .24 + i + 14 * s : 8 * s, age = w.age && !["page", "reboot", "poweroff"].includes(b.action);
-    if (age) p.text("premuto 12 s fa", x, row ? H / 2 + fs * .6 - 8 * s : H * .78, W - x - 12 * s, 20 * s, 15 * s, { color: C.muted, align: lead ? "left" : "center" });
+    if (age) p.text("pressed 12 s ago", x, row ? H / 2 + fs * .6 - 8 * s : H * .78, W - x - 12 * s, 20 * s, 15 * s, { color: C.muted, align: lead ? "left" : "center" });
     p.text(title, x, row ? (age ? -10 * s : 0) : H * (age ? .56 : .62), W - x - 12 * s, row ? H : H * .26, fs, { bold: true, align: lead ? "left" : "center" });
   } else if (w.type === "switch") {
     const wide = W > H * 1.6, bare = w.no_icon, i = bare ? 0 : Math.min(W * .4, H * (wide ? .4 : w.plain ? .38 : .33)), fs = clamp(Math.min(H * .15, W * (wide ? .068 : .11)), 17 * s, 28 * s), tg = clamp(H * (wide ? .28 : .17), 22 * s, 42 * s);
-    const state = w.age ? "acceso da 12 s" : "acceso", gap = bare ? 0 : wide ? 12 * s : H * .05;
+    const state = w.age ? "on for 12 s" : "on", gap = bare ? 0 : wide ? 12 * s : H * .05;
     p.frame(0, 0, W, H, "on");
-    // senza levetta icona e scritte formano un blocco unico, centrato nel riquadro
+    // without the toggle, icon and texts form one block, centred in the tile
     const pw = Math.min(Math.max(textWidth(title, fs, true), textWidth(state, fs * .78)) + 2, W - i - gap - 28 * s);
     const left = w.plain ? (W - i - gap - pw) / 2 : H * .15, top = (H - i - gap - fs * 2.5) / 2;
     if (!bare) p.icon(ic, wide ? left : (W - i) / 2, wide ? (H - i) / 2 : w.plain ? top : H * .09, i, C.accentText);
@@ -168,10 +169,10 @@ function drawTile(box, w, W, H, C, s) {
     if (range) p.gauge(wide ? H * .14 : (W - i) / 2, wide ? (H - i) / 2 : ch * .06, i, .6);
     if (!w.no_icon) p.icon(ic, wide ? H * .14 + (i - ii) / 2 : (W - ii) / 2, wide ? (H - ii) / 2 : ch * (range ? .06 : .1) + (i - ii) / 2, ii, C.accentText);
     const mid = range ? b.min + (b.max - b.min) * .6 : 21.5;
-    const val = fmtNum(mid, b.precision ?? (b.unit === "°C" || !range ? 1 : 0));
+    const val = mid.toFixed(b.precision ?? (b.unit === "°C" || !range ? 1 : 0)); // the tablet always uses a dot
     p.text(val + (b.unit ? " " + b.unit : ""), x, row ? H / 2 - (fs + ts) * .65 - lift : ch * .58 - fs * .1, W - x - 10 * s, fs * 1.25, fs, { bold: true, align });
     const ny = row ? H / 2 + (fs - ts) * .6 - lift : ch * .8;
-    if (w.age) p.text("12 s fa", x, ny + ts * 1.3 - s, W - x - 10 * s, 17 * s, 14 * s, { color: C.muted, align });
+    if (w.age) p.text("12 s ago", x, ny + ts * 1.3 - s, W - x - 10 * s, 17 * s, 14 * s, { color: C.muted, align });
     p.text(title, x, ny, W - x - 10 * s, ts * 1.3, ts, { color: C.muted, align });
   } else if (w.type === "lock") {
     const pad = 16 * s, bt = clamp(H * .34, 40 * s, 72 * s), i = Math.min(H - bt - 3 * pad, 80 * s), bw = (W - 2.6 * pad) / 2;
@@ -179,8 +180,8 @@ function drawTile(box, w, W, H, C, s) {
     const lx = w.no_icon ? pad * 1.4 : pad * 2 + i;
     if (!w.no_icon) p.icon(ic, pad * 1.4, pad, i, C.accentText);
     p.text(title, lx, pad + i / 2 - 28 * s, W - lx - pad, 30 * s, 24 * s, { bold: true, align: "left" });
-    p.text(w.age ? "chiusa da 12 s" : "chiusa", lx, pad + i / 2 + 2 * s, W - lx - pad, 26 * s, 20 * s, { color: C.accentText, align: "left" });
-    [["Apri", pad], ["Chiudi", W - bw - pad]].forEach(([t, x]) => { p.frame(x, H - bt - pad, bw, bt, "btn"); p.text(t, x, H - bt - pad, bw, bt, 22 * s, { bold: true }); });
+    p.text(w.age ? "locked for 12 s" : "locked", lx, pad + i / 2 + 2 * s, W - lx - pad, 26 * s, 20 * s, { color: C.accentText, align: "left" });
+    [["Open", pad], ["Close", W - bw - pad]].forEach(([t, x]) => { p.frame(x, H - bt - pad, bw, bt, "btn"); p.text(t, x, H - bt - pad, bw, bt, 22 * s, { bold: true }); });
   } else if (w.type === "camera") {
     const pad = 10 * s, iw = W - 2 * pad, ih = H - 2 * pad, bar = Math.min(40 * s, H * .24), z = Math.min(iw, ih) * .3, live = b.refresh == null, img = CAM_SHOTS[b.camera];
     p.frame(0, 0, W, H, "tile");
@@ -188,7 +189,7 @@ function drawTile(box, w, W, H, C, s) {
     else p.icon(ic, (W - z) / 2, pad + (ih - bar - z) / 2, z, C.muted);
     p.rect(pad, H - pad - bar, iw, bar, "rgba(0,0,0,.63)");
     p.text(title, pad + 12 * s, H - pad - bar, iw - (live ? 108 : w.age ? 120 : 24) * s, bar, Math.min(21 * s, bar * .55), { bold: true, align: "left", color: "#fff" });
-    if (w.age && !live) p.text("3 s fa", W - pad - 104 * s, H - pad - bar, 92 * s, bar, Math.min(16 * s, bar * .45), { align: "right", color: "#fff" });
+    if (w.age && !live) p.text("3 s ago", W - pad - 104 * s, H - pad - bar, 92 * s, bar, Math.min(16 * s, bar * .45), { align: "right", color: "#fff" });
     if (live) { p.rect(W - pad - 82 * s, H - pad - bar / 2 - 5 * s, 10 * s, 10 * s, "#ff4d4d", 9); p.text("LIVE", W - pad - 66 * s, H - pad - bar, 56 * s, bar, 17 * s, { bold: true, align: "left", color: "#fff" }); }
   } else if (w.type === "climate") {
     const pad = 20 * s, modes = b.modes || [], fans = b.fan_modes || [], target = !!b.target_command_topic || !b.uid;
@@ -204,77 +205,77 @@ function drawTile(box, w, W, H, C, s) {
       const by = 66 * s, bh = H - by - (sm ? 98 * s : 0) - (sf ? 66 * s : 0) - 16 * s, roomy = W >= 520 * s && range, g = Math.min(bh, W * .24);
       const rx = roomy ? W * .52 : pad, rw = W - rx - pad, st = Math.min(bh * .6, 72 * s, rw * .26);
       p.heading(title, pad, 12 * s, W - 2 * pad);
-      p.text(roomy ? "Caldo" : "Caldo · 21,5 °C", W * .5, 14 * s, W * .5 - pad - 4 * s, 32 * s, 19 * s, { color: C.amber, align: "right" });
-      if (w.age) p.text("12 s fa", W * .5, 55 * s, W * .5 - pad - 4 * s, 20 * s, 15 * s, { color: C.muted, align: "right" });
+      p.text(roomy ? "Heat" : "Heat · 21.5 °C", W * .5, 14 * s, W * .5 - pad - 4 * s, 32 * s, 19 * s, { color: C.amber, align: "right" });
+      if (w.age) p.text("12 s ago", W * .5, 55 * s, W * .5 - pad - 4 * s, 20 * s, 15 * s, { color: C.muted, align: "right" });
       if (roomy) {
         p.gauge(pad, by + (bh - g) / 2, g, .58);
         if (!w.no_icon) p.icon(ic, pad + g * .29, by + (bh - g * .42) / 2, g * .42, C.amber);
         const tx = pad + g + 6 * s, tw = rx - tx - 6 * s;
-        p.text("21,5 °C", tx, by + bh / 2 - 34 * s, tw, 44 * s, Math.min(36 * s, tw * .24), { bold: true });
-        p.text("ambiente", tx, by + bh / 2 + 12 * s, tw, 24 * s, 18 * s, { color: C.muted });
+        p.text("21.5 °C", tx, by + bh / 2 - 34 * s, tw, 44 * s, Math.min(36 * s, tw * .24), { bold: true });
+        p.text("room", tx, by + bh / 2 + 12 * s, tw, 24 * s, 18 * s, { color: C.muted });
       }
       if (target) {
         btn(rx, by + (bh - st) / 2, st, st, "minus"); btn(rx + rw - st, by + (bh - st) / 2, st, st, "plus");
-        p.text("22,0 °C", rx + st, by, rw - 2 * st, bh - 14 * s, Math.min(46 * s, (rw - 2 * st) * .235), { bold: true });
-        p.text("impostata", rx + st, by + bh / 2 + 18 * s, rw - 2 * st, 24 * s, 17 * s, { color: C.muted });
+        p.text("22.0 °C", rx + st, by, rw - 2 * st, bh - 14 * s, Math.min(46 * s, (rw - 2 * st) * .235), { bold: true });
+        p.text("set", rx + st, by + bh / 2 + 18 * s, rw - 2 * st, 24 * s, 17 * s, { color: C.muted });
       }
       const x0 = pad - 4 * s, w0 = W - 2 * x0;
       if (sm) modes.forEach((m, i) => { const bw = w0 / modes.length - 4 * s; btn(x0 + i * w0 / modes.length + 2 * s, H - (sf ? 66 * s : 0) - 104 * s, bw, 90 * s, MODE_ICON[m] || "auto", MODE_LABEL[m] || m, m === "heat" ? "btn-warm" : "btn", Math.min(18 * s, bw * .2)); });
       if (sf) {
-        p.text("Ventola", x0 + 4 * s, H - 72 * s, 90 * s, 56 * s, 19 * s, { color: C.muted, align: "left" });
+        p.text("Fan", x0 + 4 * s, H - 72 * s, 90 * s, 56 * s, 19 * s, { color: C.muted, align: "left" });
         const f0 = w0 - 94 * s;
         fans.forEach((m, i) => { const bw = f0 / fans.length - 4 * s; btn(x0 + 94 * s + i * f0 / fans.length + 2 * s, H - 72 * s, bw, 56 * s, null, MODE_LABEL[m] || m, i === 0 ? "btn-on" : "btn", Math.min(19 * s, bw * .2)); });
       }
     } else {
       const cb = Math.min(H * .3, 60 * s), y = H - cb - 14 * s;
-      if (w.age) p.text("12 s fa", 10 * s, H * .22, W - 20 * s, H * .11, Math.min(15 * s, H * .0935), { color: C.muted });
+      if (w.age) p.text("12 s ago", 10 * s, H * .22, W - 20 * s, H * .11, Math.min(15 * s, H * .0935), { color: C.muted });
       p.text(title, 10 * s, H * (w.age ? .05 : .08), W - 20 * s, H * .18, Math.min(24 * s, H * .144), { bold: true });
-      p.text("21,5 °C", 10 * s, H * (w.age ? .32 : .27), W - 20 * s, H * (w.age ? .26 : .3), Math.min(44 * s, H * (w.age ? .208 : .24), (W - 20 * s) * .2), { bold: true, color: C.amber });
+      p.text("21.5 °C", 10 * s, H * (w.age ? .32 : .27), W - 20 * s, H * (w.age ? .26 : .3), Math.min(44 * s, H * (w.age ? .208 : .24), (W - 20 * s) * .2), { bold: true, color: C.amber });
       if (target) {
         btn(14 * s, y, W * .28, cb, "minus"); btn(W * .72 - 14 * s, y, W * .28, cb, "plus");
-        p.text("22,0°", W * .3, y, W * .4, cb, Math.min(26 * s, W * .104), { bold: true, color: C.accentText });
+        p.text("22.0°", W * .3, y, W * .4, cb, Math.min(26 * s, W * .104), { bold: true, color: C.accentText });
       }
     }
   }
 }
 
-// --------------------------------------------------------------- pagina
+// --------------------------------------------------------------- page
 
 async function pageComposer(root) {
   const [cfg, st, saved, cam] = await Promise.all([loadGuiConfig(), GET("/gui/state"), GET("/gui/layout"), GET("/gui/cameras"),
-    // i caratteri servono subito: con quelli si misurano le scritte da centrare
-    document.fonts.load('700 20px "Tab3 Sans"').catch(() => {}), document.fonts.load('400 20px "Tab3 Sans"').catch(() => {}),
+    // the fonts are needed at once: the texts to centre are measured with them
+    document.fonts.load('700 20px "Wally Sans"').catch(() => {}), document.fonts.load('400 20px "Wally Sans"').catch(() => {}),
     HUD_ICONS ? null : fetch("hud/icons.json").then((r) => r.json()).then((j) => { HUD_ICONS = j; })]);
   const screen = (st.state && st.state.screen) || {};
   const big = Math.max(screen.width || 0, screen.height || 0) || 1280, small = Math.min(screen.width || 0, screen.height || 0) || 800;
 
-  if (!DRAFT || !DRAFT.dirty) DRAFT = { layout: Object.assign(emptyLayout(), saved.layout), // completa i campi mancanti
+  if (!DRAFT || !DRAFT.dirty) DRAFT = { layout: Object.assign(emptyLayout(), saved.layout), // fills in the missing fields
     revision: saved.revision, dirty: false, undo: [], redo: [], page: DRAFT ? DRAFT.page : 0, orient: DRAFT ? DRAFT.orient : (screen.height > screen.width ? "port" : "land") };
   const D = DRAFT;
   let devices = saved.devices || { entities: [], ignored: {}, time: "" };
-  let heard = [];              // topic ascoltati
-  let cameras = cam.cameras;   // senza password: il tablet non le rimanda mai
-  let sel = null;              // id dell'elemento selezionato
+  let heard = [];              // topics listened to
+  let cameras = cam.cameras;   // without passwords: the tablet never sends them back
+  let sel = null;              // id of the selected widget
   let scale = 1;
 
-  const ip = /^[\d.]+$/.test(location.hostname) ? location.hostname : "xxx.xxx.xxx.xxx"; // solo per l'anteprima
-  document.fonts.load("700 28px 'Tab3 Sans'").then(() => renderScreen()).catch(() => {}); // il titolo va misurato col font giusto
+  const ip = /^[\d.]+$/.test(location.hostname) ? location.hostname : "xxx.xxx.xxx.xxx"; // only for the preview
+  document.fonts.load("700 28px 'Wally Sans'").then(() => renderScreen()).catch(() => {}); // the title must be measured with the right font
 
   root.classList.add("wide");
   window.onbeforeunload = () => D.dirty ? true : undefined;
   onLeave(() => { root.classList.remove("wide"); window.onbeforeunload = null; });
 
-  // --- accesso ai dati
+  // --- data access
   const L = () => D.layout;
   const page = () => { D.page = clamp(D.page, 0, Math.max(0, L().pages.length - 1)); return L().pages[D.page]; };
   const grid = (o = D.orient) => L().grid[o];
   const widget = (id = sel) => page() && page().widgets.find((w) => w.id === id);
   const dims = () => D.orient === "land" ? [big, small] : [small, big];
 
-  // --- annulla / ripeti: si salva una copia del layout prima di ogni modifica
+  // --- undo / redo: a copy of the layout is kept before every change
   let lastKey = null;
   function change(fn, key = null) {
-    // le modifiche consecutive allo stesso campo (key) contano come una sola
+    // consecutive changes to the same field (key) count as one
     if (!key || key !== lastKey) { D.undo.push(JSON.stringify(L())); if (D.undo.length > 100) D.undo.shift(); }
     lastKey = key; D.redo = []; D.dirty = true;
     fn();
@@ -287,11 +288,11 @@ async function pageComposer(root) {
     renderAll();
   }
 
-  // --- posizioni
+  // --- positions
   const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   const inside = (a, b) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
   const fits = (r, o = D.orient) => r.x >= 0 && r.y >= 0 && r.x + r.w <= grid(o)[0] && r.y + r.h <= grid(o)[1];
-  /** Libero se sta nello schermo e non copre altri elementi (i riquadri possono stare sotto). */
+  /** Free if it fits in the screen and does not cover other widgets (panels may stay underneath). */
   function free(pg, type, r, o = D.orient, skip = []) {
     return fits(r, o) && !pg.widgets.some((w) => w[o] && !skip.includes(w.id) && (w.type === "panel") === (type === "panel") && overlap(w[o], r));
   }
@@ -300,7 +301,7 @@ async function pageComposer(root) {
     for (let y = 0; y + hh <= gh; y++) for (let x = 0; x + w <= gw; x++) if (free(pg, type, { x, y, w, h: hh }, o)) return { x, y, w, h: hh };
     return null;
   }
-  /** Come firstFree, ma se serve rimpicciolisce fino alla misura minima. */
+  /** Like firstFree, but shrinks down to the minimum size if needed. */
   function place(pg, type, o) {
     const { size, min } = WIDGETS[type];
     for (const k of [1, .75, .5, 0]) {
@@ -310,7 +311,7 @@ async function pageComposer(root) {
     return null;
   }
 
-  // --- creazione
+  // --- creation
   const needsConfirm = (e) => e.kind !== "sensor" && e.kind !== "climate" && (e.kind === "button" || e.kind === "lock" || (cfg.ui.confirm_devices || []).some((x) => x && e.device.startsWith(x)));
   function guessIcon(e) {
     const t = `${e.name} ${e.device} ${e.bind.unit || ""}`.toLowerCase();
@@ -319,7 +320,7 @@ async function pageComposer(root) {
     const r = rules.find(([re]) => new RegExp(re).test(t));
     return r ? r[1] : e.kind === "switch" ? "plug" : "";
   }
-  const titleOf = (e) => (cfg.ui.names || {})[e.uid] || (["Fancoil", "Lock", "Relay", "Riavvia"].includes(e.name) ? e.device.replace(/^EE_/, "").replace(/_[a-z0-9]{8}$/, "").replace(/_/g, " ").trim() : e.name);
+  const titleOf = (e) => (cfg.ui.names || {})[e.uid] || (["Fancoil", "Lock", "Relay", "Riavvia", "Restart"].includes(e.name) ? e.device.replace(/^EE_/, "").replace(/_[a-z0-9]{8}$/, "").replace(/_/g, " ").trim() : e.name);
   function bindTo(w, e) {
     w.bind = clone(e.bind); w.disc = clone(e.bind);
     if (!w.title || w.title === WIDGETS[w.type].name) w.title = titleOf(e);
@@ -339,7 +340,7 @@ async function pageComposer(root) {
   function addWidget(type, e, at) {
     const pg = page(), other = D.orient === "land" ? "port" : "land";
     const r = at || place(pg, type, D.orient);
-    if (!r) return toast("Non c'è spazio in questa scheda: libera un po' di posto o creane un'altra", "err");
+    if (!r) return toast(t("There is no room in this tab: free some space or create another one"), "err");
     const w = make(type, e);
     w[D.orient] = r;
     const o = place(pg, type, other);
@@ -347,72 +348,72 @@ async function pageComposer(root) {
     change(() => pg.widgets.push(w));
     sel = w.id;
     renderAll();
-    if (!o) toast(`Nell'altro orientamento non c'è spazio: lì l'elemento non si vedrà`, "info");
+    if (!o) toast(t("There is no room in the other orientation: the widget will not be shown there"), "info");
   }
 
-  // ------------------------------------------------------------- struttura
+  // ------------------------------------------------------------- structure
   const elBar = h("div.cmp-bar"), elPages = h("div.cmp-pages"), elPalette = h("div.cmp-side"), elProps = h("div.cmp-side.cmp-props");
   const elStage = h("div.cmp-stage"), elScreen = h("div.cmp-screen"), elHidden = h("div.cmp-hidden");
   const topics = h("datalist#cmp-topics");
   elStage.appendChild(elScreen);
   root.replaceChildren(h("div.cmp", elBar, elPages, h("div.cmp-body", elPalette, h("div.cmp-center", elStage, elHidden), elProps), topics));
 
-  // ------------------------------------------------------------- barra
-  // Titolo e colore si creano una volta sola: ricrearli mentre si scrive farebbe perdere il cursore.
+  // ------------------------------------------------------------- toolbar
+  // Title and colour are created only once: recreating them while typing would lose the cursor.
   const group = () => h("div", { style: { display: "contents" } });
   const barLeft = group(), barMode = group(), barRight = group();
-  const barTitle = input({ title: "Titolo in alto a sinistra", style: { width: "130px", height: "36px" }, oninput: (e) => { change(() => L().title = e.target.value, "title"); renderScreen(); } });
-  const barColor = h("input.cmp-color", { type: "color", title: "Colore dei bordi", oninput: (e) => { change(() => L().theme.accent = e.target.value, "accent"); renderScreen(); } });
+  const barTitle = input({ title: t("Title at the top left"), style: { width: "130px", height: "36px" }, oninput: (e) => { change(() => L().title = e.target.value, "title"); renderScreen(); } });
+  const barColor = h("input.cmp-color", { type: "color", title: t("Colour of the borders"), oninput: (e) => { change(() => L().theme.accent = e.target.value, "accent"); renderScreen(); } });
   elBar.replaceChildren(barLeft, barTitle, barMode, barColor, barRight);
   function bar() {
     const b = (ic, title, fn, off) => h("button.btn.icon", { title, disabled: off, onclick: fn }, icon(ic));
     const theme = L().theme;
     barLeft.replaceChildren(
-      segmented([["land", "Orizzontale"], ["port", "Verticale"]], D.orient, (v) => { D.orient = v; renderAll(); }),
-      b("undo", "Annulla (Ctrl+Z)", () => step(D.undo, D.redo), !D.undo.length),
-      b("redo", "Ripeti (Ctrl+Y)", () => step(D.redo, D.undo), !D.redo.length));
+      segmented([["land", t("Landscape")], ["port", t("Portrait")]], D.orient, (v) => { D.orient = v; renderAll(); }),
+      b("undo", t("Undo (Ctrl+Z)"), () => step(D.undo, D.redo), !D.undo.length),
+      b("redo", t("Redo (Ctrl+Y)"), () => step(D.redo, D.undo), !D.redo.length));
     if (barTitle.value !== L().title) barTitle.value = L().title;
-    barMode.replaceChildren(segmented([["dark", "Scuro"], ["light", "Chiaro"]], theme.mode, (v) => { change(() => theme.mode = v); renderScreen(); }));
+    barMode.replaceChildren(segmented([["dark", t("Dark")], ["light", t("Light")]], theme.mode, (v) => { change(() => theme.mode = v); renderScreen(); }));
     if (barColor.value !== theme.accent) barColor.value = theme.accent;
     barRight.replaceChildren(...[
       h("span.spacer"),
-      h("button.btn", { onclick: (e) => shot(e.currentTarget), title: "Immagine reale dello schermo del tablet" }, icon("tablet"), "Schermo reale"),
-      D.dirty ? h("button.btn", { onclick: discard }, "Scarta modifiche") : null,
-      h("button.btn.primary", { disabled: !D.dirty, onclick: (e) => save(e.currentTarget) }, icon("check"), D.dirty ? "Salva sul tablet" : "Salvato")].filter(Boolean));
+      h("button.btn", { onclick: (e) => shot(e.currentTarget), title: t("Real image of the tablet screen") }, icon("tablet"), t("Real screen")),
+      D.dirty ? h("button.btn", { onclick: discard }, t("Discard changes")) : null,
+      h("button.btn.primary", { disabled: !D.dirty, onclick: (e) => save(e.currentTarget) }, icon("check"), D.dirty ? t("Save to the tablet") : t("Saved"))].filter(Boolean));
   }
   async function save(btn) {
-    const send = (force) => busy(btn, () => fetch("/api/gui/layout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ layout: L(), revision: force ? undefined : D.revision }) })
-      .catch(() => { throw new Error("Tablet non raggiungibile"); })
+    const send = (force) => busy(btn, () => fetch("/api/gui/layout", { method: "POST", headers: { "Content-Type": "application/json", "X-Lang": LANG }, body: JSON.stringify({ layout: L(), revision: force ? undefined : D.revision }) })
+      .catch(() => { throw new Error(t("Tablet unreachable")); })
       .then(async (r) => { const j = await r.json(); if (r.status === 409) return { conflict: true }; if (!r.ok) throw new Error(j.error); return j; }));
     let r = await send(false);
     if (r.conflict) {
-      if (!await confirmBox("Layout modificato altrove", "Un'altra finestra ha salvato un layout diverso dopo che hai aperto questa pagina. Vuoi sostituirlo con il tuo?", "Sostituisci")) return;
+      if (!await confirmBox(t("Layout changed elsewhere"), t("Another window saved a different layout after you opened this page. Do you want to replace it with yours?"), t("Replace"))) return;
       r = await send(true);
     }
     D.revision = r.revision; D.dirty = false; bar();
-    toast("Salvato: il tablet si aggiorna da solo");
+    toast(t("Saved: the tablet updates by itself"));
   }
   async function discard() {
-    if (!await confirmBox("Scartare le modifiche?", "Si torna all'ultimo layout salvato sul tablet.", "Scarta")) return;
+    if (!await confirmBox(t("Discard the changes?"), t("You go back to the last layout saved on the tablet."), t("Discard"))) return;
     DRAFT = null; route();
   }
   async function shot(btn) {
     const url = await busy(btn, async () => {
-      const r = await fetch("/api/gui/screenshot", { method: "POST" });
+      const r = await fetch("/api/gui/screenshot", { method: "POST", headers: { "X-Lang": LANG } });
       if (!r.ok) throw new Error((await r.json()).error);
       return URL.createObjectURL(await r.blob());
     });
-    await modal({ title: "Schermo del tablet", wide: true, iconName: "tablet", body: h("div", h("img.cmp-shot", { src: url }), D.dirty ? h("div.hint", "Le modifiche non ancora salvate non compaiono.") : null), actions: [{ label: "Chiudi", kind: "primary" }] });
+    await modal({ title: t("Tablet screen"), wide: true, iconName: "tablet", body: h("div", h("img.cmp-shot", { src: url }), D.dirty ? h("div.hint", t("Changes not saved yet are not shown.")) : null), actions: [{ label: t("Close"), kind: "primary" }] });
     URL.revokeObjectURL(url);
   }
 
-  // ------------------------------------------------------------- schede
+  // ------------------------------------------------------------- tabs
   function renderPages() {
     elPages.replaceChildren(
       ...L().pages.map((p, i) => h("button.cmp-tab" + (i === D.page ? ".on" : ""), { onclick: () => { D.page = i; sel = null; renderAll(); } }, hudIcon(p.icon || "layers"), p.name)),
-      h("button.btn.sm", { onclick: () => { change(() => L().pages.push({ name: uniqueName("Scheda"), icon: "layers", widgets: [] })); D.page = L().pages.length - 1; sel = null; renderAll(); } }, icon("plus"), "Scheda"),
+      h("button.btn.sm", { onclick: () => { change(() => L().pages.push({ name: uniqueName(t("Tab")), icon: "layers", widgets: [] })); D.page = L().pages.length - 1; sel = null; renderAll(); } }, icon("plus"), t("Tab")),
       h("span.spacer"),
-      h("button.btn.sm", { onclick: autoCreate, title: "Una scheda per ogni area, con tutti i dispositivi trovati" }, icon("app"), "Crea dai dispositivi"));
+      h("button.btn.sm", { onclick: autoCreate, title: t("One tab for each area, with all the devices found") }, icon("app"), t("Create from devices")));
   }
   function uniqueName(base) {
     const names = L().pages.map((p) => p.name);
@@ -422,11 +423,11 @@ async function pageComposer(root) {
   }
   async function autoCreate() {
     const list = devices.entities.filter((e) => e.online !== false);
-    if (!list.length) return toast("Prima premi «Cerca dispositivi»", "err");
+    if (!list.length) return toast(t("First press «Search devices»"), "err");
     const empty = L().pages.every((p) => !p.widgets.length);
-    if (!empty && !await confirmBox("Creare le schede dai dispositivi?", "Verranno aggiunte nuove schede, una per area. Quelle esistenti non cambiano.", "Aggiungi", "primary")) return;
-    const order = ["climate", "lock", "switch", "button", "sensor"], areas = {};
-    list.forEach((e) => (areas[e.area || "Altro"] = areas[e.area || "Altro"] || []).push(e));
+    if (!empty && !await confirmBox(t("Create the tabs from the devices?"), t("New tabs will be added, one for each area. The existing ones do not change."), t("Add"), "primary")) return;
+    const order = ["climate", "lock", "switch", "button", "sensor"], areas = {}, other = t("Other");
+    list.forEach((e) => (areas[e.area || other] = areas[e.area || other] || []).push(e));
     let missing = 0;
     change(() => {
       if (empty) L().pages = [];
@@ -435,7 +436,7 @@ async function pageComposer(root) {
         const add = () => { pg = { name: uniqueName(area), icon: "layers", widgets: [] }; L().pages.push(pg); };
         for (const e of areas[area].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || (a.device + a.name).localeCompare(b.device + b.name))) {
           if (!pg) add();
-          // deve starci in entrambi gli orientamenti, altrimenti si apre un'altra scheda
+          // it must fit in both orientations, otherwise another tab is opened
           let r = ["land", "port"].map((o) => firstFree(pg, e.kind, WIDGETS[e.kind].size, o));
           if (r.includes(null)) {
             if (L().pages.length >= 24) { missing++; continue; }
@@ -446,25 +447,25 @@ async function pageComposer(root) {
       }
     });
     D.page = empty ? 0 : D.page; sel = null; renderAll();
-    toast(missing ? `Schede create; ${missing} dispositivi non ci stavano` : "Schede create: ora puoi sistemarle", "info");
+    toast(missing ? t("Tabs created; {n} devices did not fit", { n: missing }) : t("Tabs created: now you can arrange them"), "info");
   }
 
-  // ------------------------------------------------------------- colonna sinistra
-  const search = input({ placeholder: "Filtra…", style: { height: "34px" }, oninput: () => renderDevices() });
+  // ------------------------------------------------------------- left column
+  const search = input({ placeholder: t("Filter…"), style: { height: "34px" }, oninput: () => renderDevices() });
   const devList = h("div.cmp-devs");
   function renderPalette() {
     elPalette.replaceChildren(
-      h("h3", "Elementi"), h("div.hint", "Trascinali sullo schermo, o toccali per aggiungerli"),
+      h("h3", t("Widgets")), h("div.hint", t("Drag them onto the screen, or tap them to add them")),
       h("div.cmp-pal", Object.entries(WIDGETS).map(([t, d]) => dragSource(h("div.cmp-item", { title: d.help }, hudIcon(d.icon), d.name), t))),
-      h("h3", "Sistema"),
+      h("h3", t("System")),
       h("div.cmp-pal", SYSTEM.map((d) => dragSource(h("div.cmp-item", { title: d.help }, hudIcon(d.icon), d.name), "button", d))),
-      h("h3", "Telecamere"),
-      ...cameras.map((c) => dragSource(h("div.cmp-dev", { title: "Trascinala sullo schermo" }, h("span.grow", c.name),
-        h("button.btn.icon.sm", { title: "Modifica", onpointerdown: (e) => e.stopPropagation(), onclick: () => editCamera(c) }, icon("edit"))), "camera", c)),
-      h("button.btn.sm", { onclick: () => editCamera(null) }, icon("plus"), "Aggiungi telecamera"),
-      h("h3", "Dispositivi"),
-      h("button.btn.sm", { onclick: (e) => scan(e.currentTarget) }, icon("search"), "Cerca dispositivi"),
-      h("div.hint", devices.time ? `Ultima ricerca: ${devices.time} · ${devices.entities.length} entità` : "Nessuna ricerca fatta"),
+      h("h3", t("Cameras")),
+      ...cameras.map((c) => dragSource(h("div.cmp-dev", { title: t("Drag it onto the screen") }, h("span.grow", c.name),
+        h("button.btn.icon.sm", { title: t("Edit"), onpointerdown: (e) => e.stopPropagation(), onclick: () => editCamera(c) }, icon("edit"))), "camera", c)),
+      h("button.btn.sm", { onclick: () => editCamera(null) }, icon("plus"), t("Add camera")),
+      h("h3", t("Devices")),
+      h("button.btn.sm", { onclick: (e) => scan(e.currentTarget) }, icon("search"), t("Search devices")),
+      h("div.hint", devices.time ? t("Last search: {when} · {n} entities", { when: devices.time, n: devices.entities.length }) : t("No search done yet")),
       search, devList);
     renderDevices();
     fillTopics();
@@ -472,8 +473,8 @@ async function pageComposer(root) {
   function renderDevices() {
     const q = search.value.toLowerCase(), used = new Set(L().pages.flatMap((p) => p.widgets.map((w) => w.bind && w.bind.uid))), by = {};
     devices.entities.filter((e) => !q || `${e.name} ${e.device} ${e.area}`.toLowerCase().includes(q)).forEach((e) => (by[e.device] = by[e.device] || []).push(e));
-    devList.replaceChildren(...Object.keys(by).sort().map((d) => h("div", h("h4", d, by[d][0].area ? ` · ${by[d][0].area}` : "", by[d][0].online === false ? h("span.badge.warn", "non risponde") : null),
-      by[d].map((e) => dragSource(h("div.cmp-dev" + (used.has(e.uid) ? ".used" : ""), { title: used.has(e.uid) ? "Già usato nel layout" : e.model }, h("span.kind." + e.kind, WIDGETS[e.kind].name), e.name), e.kind, e)))));
+    devList.replaceChildren(...Object.keys(by).sort().map((d) => h("div", h("h4", d, by[d][0].area ? ` · ${by[d][0].area}` : "", by[d][0].online === false ? h("span.badge.warn", t("not answering")) : null),
+      by[d].map((e) => dragSource(h("div.cmp-dev" + (used.has(e.uid) ? ".used" : ""), { title: used.has(e.uid) ? t("Already used in the layout") : e.model }, h("span.kind." + e.kind, WIDGETS[e.kind].name), e.name), e.kind, e)))));
   }
   function fillTopics() {
     const set = new Set(heard.map((t) => t.topic));
@@ -485,10 +486,10 @@ async function pageComposer(root) {
     devices = r;
     renderPalette(); renderProps();
     const ign = Object.entries(r.ignored).map(([k, n]) => `${n} ${k}`).join(", ");
-    toast(`Trovate ${r.entities.length} entità` + (ign ? `. Tipi non ancora gestiti: ${ign}` : ""));
+    toast(t("Found {n} entities", { n: r.entities.length }) + (ign ? t(". Types not handled yet: {list}", { list: ign }) : ""));
     await compare();
   }
-  /** Confronta ciò che i dispositivi dichiarano ora con quanto dichiaravano quando furono scelti. */
+  /** Compares what the devices declare now with what they declared when they were chosen. */
   async function compare() {
     const now = Object.fromEntries(devices.entities.map((e) => [e.uid, e])), diffs = [];
     L().pages.forEach((p) => p.widgets.forEach((w) => {
@@ -499,20 +500,20 @@ async function pageComposer(root) {
     }));
     if (!diffs.length) return;
     const show = (v) => v == null ? "—" : String(v);
-    const ok = await modal({ title: `${diffs.length === 1 ? "1 elemento" : diffs.length + " elementi"} da aggiornare`, wide: true, iconName: "refresh",
-      body: h("div", h("p", "Questi dispositivi ora dichiarano dati diversi. I campi che hai cambiato a mano, se non sono in elenco, restano come sono."),
+    const ok = await modal({ title: diffs.length === 1 ? t("1 widget to update") : t("{n} widgets to update", { n: diffs.length }), wide: true, iconName: "refresh",
+      body: h("div", h("p", t("These devices now declare different data. The fields you changed by hand, if they are not in the list, stay as they are.")),
         diffs.map(({ p, w, e, keys }) => h("div.mt", h("b", `${p.name} · ${w.title}`), keys.map((k) => h("div.mono", `${k}: ${show(w.disc[k])} → ${show(e.bind[k])}`))))),
-      actions: [{ label: "Lascia così", value: false }, { label: "Aggiorna", kind: "primary", value: true }] });
+      actions: [{ label: t("Leave as it is"), value: false }, { label: t("Update"), kind: "primary", value: true }] });
     if (!ok) return;
     change(() => diffs.forEach(({ w, e, keys }) => {
       keys.forEach((k) => { if (e.bind[k] === undefined) delete w.bind[k]; else w.bind[k] = clone(e.bind[k]); });
       w.disc = clone(e.bind);
     }));
     renderAll();
-    toast("Aggiornati: ricordati di salvare", "info");
+    toast(t("Updated: remember to save"), "info");
   }
 
-  // ------------------------------------------------------------- schermo
+  // ------------------------------------------------------------- screen
   const cell = () => { const [W, H] = dims(), s = small / 800, [gw, gh] = grid(); return { s, x0: 10 * s, y0: 92 * s, cw: (W - 20 * s) / gw, ch: (H - 196 * s) / gh }; };
   function position(el, r) {
     const { s, x0, y0, cw, ch } = cell(), pad = 3 * s;
@@ -525,15 +526,15 @@ async function pageComposer(root) {
     const avail = Math.max(300, elStage.clientWidth - 2);
     scale = Math.min(avail / W, Math.max(420, window.innerHeight - 250) / H, 1.25);
     elStage.style.height = H * scale + "px";
-    Object.assign(elScreen.style, { width: W + "px", height: H + "px", transform: `scale(${scale})`, left: Math.max(0, (avail - W * scale) / 2) + "px", background: C.bg, fontFamily: "'Tab3 Sans'" });
+    Object.assign(elScreen.style, { width: W + "px", height: H + "px", transform: `scale(${scale})`, left: Math.max(0, (avail - W * scale) / 2) + "px", background: C.bg, fontFamily: "'Wally Sans'" });
     elScreen.replaceChildren();
     const p = painter(elScreen, C, s);
-    // barra superiore
+    // top bar
     p.frame(10 * s, 10 * s, W - 20 * s, 76 * s, "panel");
     p.rect(10 * s + (W - 20 * s) * .26, 77 * s, (W - 20 * s) * .48, 4 * s, C.accent, 2 * s);
     p.icon("home", 36 * s, 27 * s, 40 * s, C.accentText);
     p.rect(90 * s, 30 * s, 1, 34 * s, C.muted);
-    const title = h("div.hud-t", { style: { left: 106 * s + "px", top: 10 * s + "px", maxWidth: W * (W < 1000 * s ? .2 : .3) + "px", height: 72 * s + "px", lineHeight: 72 * s + "px", fontSize: 28 * s + "px", fontWeight: 700, color: C.text } }, L().title || "CASA");
+    const title = h("div.hud-t", { style: { left: 106 * s + "px", top: 10 * s + "px", maxWidth: W * (W < 1000 * s ? .2 : .3) + "px", height: 72 * s + "px", lineHeight: 72 * s + "px", fontSize: 28 * s + "px", fontWeight: 700, color: C.text } }, L().title || "HOME");
     elScreen.appendChild(title);
     const ipX = 106 * s + title.offsetWidth + 14 * s;
     p.rect(ipX, 30 * s, 1, 34 * s, C.muted);
@@ -541,23 +542,23 @@ async function pageComposer(root) {
     p.text("18:42", W - 210 * s, 10 * s, 90 * s, 72 * s, 34 * s, { bold: true });
     p.rect(W - 110 * s, 39 * s, 14 * s, 14 * s, "#2bf53c", 9);
     p.text("Online", W - 92 * s, 10 * s, 64 * s, 72 * s, 20 * s);
-    // griglia
+    // grid
     const gridEl = h("div.cmp-grid", { style: { left: x0 + "px", top: y0 + "px", width: W - 2 * x0 + "px", height: H - 196 * s + "px", backgroundSize: `${cw}px ${ch}px`, color: C.muted } });
-    gridEl.style.setProperty("--grid-line", 1 / scale + "px"); // sempre un pixel, anche con l'anteprima rimpicciolita
+    gridEl.style.setProperty("--grid-line", 1 / scale + "px"); // always one pixel, even with the preview scaled down
     elScreen.appendChild(gridEl);
-    // elementi: prima i riquadri
+    // widgets: panels first
     [...pg.widgets].sort((a, b) => (b.type === "panel") - (a.type === "panel")).forEach((w) => {
       if (!w[D.orient]) return;
       const el = h("div.cmp-w" + (w.id === sel ? ".sel" : ""), { "data-id": w.id });
       const [, , bw, bh] = position(el, w[D.orient]);
       drawTile(el, w, bw, bh, C, s);
       if (problem(w)) el.appendChild(h("div.cmp-warn", { title: problem(w) }, "!"));
-      if (w.id === sel) el.appendChild(h("div.cmp-handle", { title: "Ridimensiona" }));
+      if (w.id === sel) el.appendChild(h("div.cmp-handle", { title: t("Resize") }));
       el.addEventListener("pointerdown", (e) => startMove(e, w, e.target.classList.contains("cmp-handle")));
       elScreen.appendChild(el);
     });
-    if (!pg.widgets.length) elScreen.appendChild(h("div.cmp-empty", { style: { color: C.muted, fontSize: 24 * s + "px" } }, "Scheda vuota: trascina qui un elemento o un dispositivo"));
-    // barra delle schede
+    if (!pg.widgets.length) elScreen.appendChild(h("div.cmp-empty", { style: { color: C.muted, fontSize: 24 * s + "px" } }, t("Empty tab: drag a widget or a device here")));
+    // tab bar
     const n = L().pages.length, tw = Math.max((W - 40 * s) / n, 190 * s), y = H - 98 * s;
     p.frame(10 * s, y, W - 20 * s, 88 * s, "panel");
     const nav = h("div.hud-abs", { style: { left: 20 * s + "px", top: y + "px", width: W - 40 * s + "px", height: 88 * s + "px", overflow: "hidden" } });
@@ -570,72 +571,72 @@ async function pageComposer(root) {
       if (i) q.rect(i * tw, 24 * s, 1, 40 * s, C.muted, 0, .7);
       if (on) q.rect(i * tw + 14 * s, 76 * s, tw - 28 * s, 5 * s, C.accent, 2 * s);
     });
-    // elementi che in questo orientamento non si vedono
+    // widgets not shown in this orientation
     const off = pg.widgets.filter((w) => !w[D.orient]);
-    elHidden.replaceChildren(...(off.length ? [h("span", "Non mostrati in questo orientamento:"), ...off.map((w) => h("button.btn.sm", { onclick: () => {
+    elHidden.replaceChildren(...(off.length ? [h("span", t("Not shown in this orientation:")), ...off.map((w) => h("button.btn.sm", { onclick: () => {
       const r = place(pg, w.type, D.orient);
-      if (!r) return toast("Non c'è spazio in questa scheda", "err");
+      if (!r) return toast(t("There is no room in this tab"), "err");
       change(() => w[D.orient] = r); sel = w.id; renderAll();
     } }, icon("plus"), w.title || WIDGETS[w.type].name))] : []));
   }
-  // ------------------------------------------------------------- telecamere
-  /** Finestra per aggiungere o modificare una telecamera; restituisce il suo id. */
+  // ------------------------------------------------------------- cameras
+  /** Window to add or edit a camera; returns its id. */
   async function editCamera(old) {
     const c = Object.assign({ id: "cam" + Date.now().toString(36), name: "", stream: "", snapshot: "", user: "admin" }, old);
     const ipOf = (u) => ((u || "").match(/^rtsp:\/\/([^:/]+)/) || [])[1] || "";
-    let type = !old || c.onvif ? "onvif" : "rtsp", flows = null;   // flows: risposta della telecamera
-    const name = input({ value: c.name, placeholder: "Ingresso" }), addr = input({ value: c.onvif || ipOf(c.stream), placeholder: "xxx.xxx.xxx.xxx", spellcheck: "false" });
+    let type = !old || c.onvif ? "onvif" : "rtsp", flows = null;   // flows: answer of the camera
+    const name = input({ value: c.name, placeholder: t("Entrance") }), addr = input({ value: c.onvif || ipOf(c.stream), placeholder: "xxx.xxx.xxx.xxx", spellcheck: "false" });
     const user = input({ value: c.user, autocomplete: "off", spellcheck: "false" });
-    const pw = input({ type: "password", autocomplete: "new-password", placeholder: old && old.has_password ? "invariata" : "" });
+    const pw = input({ type: "password", autocomplete: "new-password", placeholder: old && old.has_password ? t("unchanged") : "" });
     const stream = input({ value: c.stream, placeholder: "rtsp://xxx.xxx.xxx.xxx:554/stream2", spellcheck: "false" });
-    const snap = input({ value: c.snapshot, placeholder: "http://… (facoltativo)", spellcheck: "false" });
+    const snap = input({ value: c.snapshot, placeholder: t("http://… (optional)"), spellcheck: "false" });
     const result = h("div"), where = h("div.form"), flowBox = h("div.form");
-    const label = (p) => `${p.codec} ${p.width}×${p.height}` + (p.fps ? ` · ${p.fps} fps` : "") + (p.audio ? " · audio" : "") + (p.usable ? "" : " (il tablet non può mostrarlo)");
+    const label = (p) => `${p.codec} ${p.width}×${p.height}` + (p.fps ? ` · ${p.fps} fps` : "") + (p.audio ? " · audio" : "") + (p.usable ? "" : t(" (the tablet cannot show it)"));
     const pick = (i) => { stream.value = flows.profiles[i].stream; snap.value = flows.profiles[i].snapshot; };
     const drawFlows = () => {
       if (type !== "onvif") return flowBox.replaceChildren();
       const sel = flows && select(flows.profiles.map((p, i) => [i, label(p)]), flows.profiles.findIndex((p) => p.stream === stream.value), { onchange: (e) => pick(+e.target.value) });
       if (sel) flows.profiles.forEach((p, i) => { sel.options[i].disabled = !p.usable; });
-      flowBox.replaceChildren(sel ? field("Flusso video", sel, "Quello consigliato è già scelto: uno più grande affatica il tablet.")
-        : stream.value ? h("div.hint", "Flusso in uso: " + stream.value) : "",
-        h("button.btn", { onclick: (e) => connect(e.currentTarget).catch((x) => result.replaceChildren(h("div.alert.warn", icon("alert"), x.message))) }, icon("search"), flows || stream.value ? "Rileggi i flussi" : "Leggi i flussi"));
+      flowBox.replaceChildren(sel ? field(t("Video stream"), sel, t("The recommended one is already chosen: a bigger one tires the tablet."))
+        : stream.value ? h("div.hint", t("Stream in use: ") + stream.value) : "",
+        h("button.btn", { onclick: (e) => connect(e.currentTarget).catch((x) => result.replaceChildren(h("div.alert.warn", icon("alert"), x.message))) }, icon("search"), flows || stream.value ? t("Read the streams again") : t("Read the streams")));
     };
     const draw = () => {
       where.replaceChildren(...(type === "onvif"
-        ? [field("Indirizzo IP", addr, "ONVIF dev'essere attivo nelle impostazioni della telecamera. La porta si trova da sola; per indicarla: xxx.xxx.xxx.xxx:8000.")]
-        : [field("Video (RTSP, H.264)", stream, "Senza utente e password. Meglio il flusso secondario, a bassa risoluzione."), field("Immagine singola (JPEG)", snap, "{user} e {password} vengono sostituiti. Se manca, l'immagine si prende dal video.")]));
+        ? [field(t("IP address"), addr, t("ONVIF must be on in the settings of the camera. The port is found by itself; to give it: xxx.xxx.xxx.xxx:8000."))]
+        : [field(t("Video (RTSP, H.264)"), stream, t("Without user and password. The secondary, low-resolution stream is better.")), field(t("Single image (JPEG)"), snap, t("{user} and {password} are replaced. If it is missing, the image is taken from the video.", { user: "{user}", password: "{password}" }))]));
       drawFlows();
     };
     const keep = () => !!old && !pw.value && old.has_password;
-    // cambiando indirizzo i flussi letti non valgono più
+    // changing the address, the streams already read are no longer valid
     addr.addEventListener("input", () => { flows = null; stream.value = ""; snap.value = ""; drawFlows(); });
-    /** Chiede i flussi alla telecamera e sceglie quello consigliato (o tiene quello già in uso). */
+    /** Asks the camera for its streams and picks the recommended one (or keeps the one in use). */
     const connect = async (btn) => {
       const ip = addr.value.trim();
-      if (!ip) throw new Error("Scrivi l'indirizzo IP della telecamera");
-      result.replaceChildren(h("div.hint", "Chiedo i flussi alla telecamera…"));
+      if (!ip) throw new Error(t("Type the IP address of the camera"));
+      result.replaceChildren(h("div.hint", t("Asking the camera for its streams…")));
       const r = await busy(btn, () => POST("/gui/cameras/onvif", { id: c.id, address: ip, user: user.value.trim(), password: pw.value, keep_password: keep() }));
-      if (addr.value.trim() !== ip) return;   // indirizzo cambiato nel frattempo
+      if (addr.value.trim() !== ip) return;   // address changed in the meantime
       result.replaceChildren();
       flows = r;
       const cur = r.profiles.findIndex((p) => p.usable && p.stream === stream.value), i = cur >= 0 ? cur : r.preferred;
-      if (i == null) { drawFlows(); throw new Error("La telecamera non ha flussi H.264 fino a 1920×1080: attivane uno nelle sue impostazioni (di solito quello secondario)."); }
+      if (i == null) { drawFlows(); throw new Error(t("The camera has no H.264 streams up to 1920×1080: turn one on in its settings (usually the secondary one).")); }
       pick(i); drawFlows();
     };
     const value = async (btn) => {
-      if (!name.value.trim()) throw new Error("Scrivi un nome per la telecamera");
+      if (!name.value.trim()) throw new Error(t("Type a name for the camera"));
       if (type === "onvif" && !stream.value) await connect(btn);
-      if (type === "onvif" && !stream.value) throw new Error("Leggi prima i flussi della telecamera");
+      if (type === "onvif" && !stream.value) throw new Error(t("First read the streams of the camera"));
       return { id: c.id, name: name.value.trim(), user: user.value.trim(), password: pw.value, keep_password: keep(),
         stream: stream.value.trim(), snapshot: snap.value.trim(), onvif: type === "onvif" ? addr.value.trim() : "" };
     };
     const tryIt = async (btn) => {
       try {
         const v = await value(btn);
-        result.replaceChildren(h("div.hint", "Il tablet si collega alla telecamera, può volerci qualche secondo…"));
+        result.replaceChildren(h("div.hint", t("The tablet connects to the camera, it may take a few seconds…")));
         const r = await busy(btn, () => POST("/gui/cameras/test", v));
         CAM_SHOTS[c.id] = r.image;
-        result.replaceChildren(h("img.cmp-shot", { src: r.image }), h("div.hint", `Video ${r.video} · Audio ${r.audio || "assente"} · Immagine singola: ${r.snapshot}`));
+        result.replaceChildren(h("img.cmp-shot", { src: r.image }), h("div.hint", t("Video {v} · Audio {a} · Single image: {s}", { v: r.video, a: r.audio || t("audio|none"), s: r.snapshot })));
         renderScreen();
       } catch (e) { result.replaceChildren(h("div.alert.warn", icon("alert"), e.message)); }
     };
@@ -643,20 +644,20 @@ async function pageComposer(root) {
     const others = () => cameras.filter((x) => x.id !== c.id).map((x) => Object.assign({ keep_password: true }, x));
     const fail = (e) => { toast(e.message, "err"); return false; };
     draw();
-    const done = await modal({ title: old ? `Telecamera «${c.name}»` : "Nuova telecamera", wide: true, iconName: "monitor",
-      body: h("div.form", segmented([["onvif", "ONVIF"], ["rtsp", "Altra (RTSP)"]], type, (v) => { type = v; draw(); }), field("Nome", name), where, h("div.form.cols-2", field("Utente", user), field("Password", pw, "Resta sul tablet")), flowBox,
-      h("button.btn", { onclick: (e) => tryIt(e.currentTarget) }, icon("eye"), "Prova"), result),
+    const done = await modal({ title: old ? t("Camera «{name}»", { name: c.name }) : t("New camera"), wide: true, iconName: "monitor",
+      body: h("div.form", segmented([["onvif", "ONVIF"], ["rtsp", t("Other (RTSP)")]], type, (v) => { type = v; draw(); }), field(t("Name"), name), where, h("div.form.cols-2", field(t("User"), user), field("Password", pw, t("Stays on the tablet"))), flowBox,
+      h("button.btn", { onclick: (e) => tryIt(e.currentTarget) }, icon("eye"), t("Try")), result),
       actions: [
-        ...(old ? [{ label: "Elimina", kind: "ghost-danger", onclick: async () => {
-          if (!await confirmBox("Eliminare la telecamera?", "Gli elementi che la mostrano resteranno vuoti.", "Elimina")) return false;
+        ...(old ? [{ label: t("Delete"), kind: "ghost-danger", onclick: async () => {
+          if (!await confirmBox(t("Delete the camera?"), t("The widgets showing it will stay empty."), t("Delete"))) return false;
           try { await store(others()); delete CAM_SHOTS[c.id]; return "deleted"; } catch (e) { return fail(e); }
         } }] : []),
-        { label: "Annulla", value: null },
-        { label: "Salva", kind: "primary", onclick: async () => {
+        { label: t("Cancel"), value: null },
+        { label: t("Save"), kind: "primary", onclick: async () => {
           try {
             const v = await value(null), list = others(), at = cameras.findIndex((x) => x.id === c.id);
             list.splice(at < 0 ? list.length : at, 0, v);
-            await store(list); toast("Telecamera salvata"); return "saved";
+            await store(list); toast(t("Camera saved")); return "saved";
           } catch (e) { return fail(e); }
         } }] });
     renderAll();
@@ -668,41 +669,41 @@ async function pageComposer(root) {
     const cur = cameras.find((c) => c.id === b.camera);
     const vol = h("input", { type: "range", min: 5, max: 100, step: 5, value: b.volume ?? 80, oninput: (e) => set("volume", +e.target.value) });
     return [
-      field("Telecamera", h("div.input-group", select([["", "— scegli —"], ...cameras.map((c) => [c.id, c.name])], cur ? b.camera : "", { onchange: (e) => {
+      field(t("Camera"), h("div.input-group", select([["", t("— choose —")], ...cameras.map((c) => [c.id, c.name])], cur ? b.camera : "", { onchange: (e) => {
         const c = cameras.find((x) => x.id === e.target.value);
         change(() => { if (c && (!w.title || w.title === WIDGETS.camera.name || (cur && w.title === cur.name))) w.title = c.name; if (c) b.camera = c.id; else delete b.camera; }); renderAll();
-      } }), h("button.btn.icon", { title: cur ? "Modifica la telecamera" : "Aggiungi una telecamera", onclick: async () => {
+      } }), h("button.btn.icon", { title: cur ? t("Edit the camera") : t("Add a camera"), onclick: async () => {
         const id = await editCamera(cur || null);
         if (id && !cur) { change(() => { b.camera = id; w.title = cameras.find((c) => c.id === id).name; }); renderAll(); }
       } }, icon(cur ? "edit" : "plus")))),
       problem(w) ? h("div.alert.warn", icon("alert"), problem(w)) : null,
-      field("Nel riquadro", segmented([["live", "Dal vivo"], ["every", "A intervalli"]], b.refresh == null ? "live" : "every", (v) => { change(() => { if (v === "live") delete b.refresh; else { b.refresh = 10; if (b.audio === "always") b.audio = "full"; } }); renderScreen(); renderProps(); })),
-      b.refresh != null ? field("Nuova immagine ogni (secondi)", num("refresh", 10, 1, 3600)) : null,
-      h("div.hint", "Toccando il riquadro si apre sempre il video dal vivo a schermo intero."),
-      field("Audio", select([["", "Mai"], ["full", "Solo a schermo intero"], ...(b.refresh == null ? [["always", "Sempre, anche nel riquadro"]] : [])], b.audio || "", { onchange: (e) => { set("audio", e.target.value); renderProps(); } })),
-      b.audio ? field("Volume", vol) : null,
-      field("A schermo intero resta acceso (secondi)", num("awake", 120, 10, 3600), "Senza toccare lo schermo; poi torna alla scheda."),
+      field(t("In the tile"), segmented([["live", t("Live")], ["every", t("At intervals")]], b.refresh == null ? "live" : "every", (v) => { change(() => { if (v === "live") delete b.refresh; else { b.refresh = 10; if (b.audio === "always") b.audio = "full"; } }); renderScreen(); renderProps(); })),
+      b.refresh != null ? field(t("New image every (seconds)"), num("refresh", 10, 1, 3600)) : null,
+      h("div.hint", t("Tapping the tile always opens the live video in full screen.")),
+      field("Audio", select([["", t("Never")], ["full", t("Only in full screen")], ...(b.refresh == null ? [["always", t("Always, also in the tile")]] : [])], b.audio || "", { onchange: (e) => { set("audio", e.target.value); renderProps(); } })),
+      b.audio ? field(t("Volume"), vol) : null,
+      field(t("In full screen it stays on for (seconds)"), num("awake", 120, 10, 3600), t("Without touching the screen; then it goes back to the tab.")),
     ];
   }
 
-  /** Cosa manca perché l'elemento funzioni. */
+  /** What is missing for the widget to work. */
   function problem(w) {
     const b = w.bind || {};
     if (w.type === "panel") return "";
-    if (w.type === "camera") return cameras.some((c) => c.id === b.camera) ? "" : "Scegli o aggiungi una telecamera";
+    if (w.type === "camera") return cameras.some((c) => c.id === b.camera) ? "" : t("Choose or add a camera");
     if (w.type === "button") {
-      if (b.action === "page") return L().pages.some((p) => p.name === b.page) ? "" : "Manca la scheda da aprire";
+      if (b.action === "page") return L().pages.some((p) => p.name === b.page) ? "" : t("The tab to open is missing");
       if (b.action === "reboot" || b.action === "poweroff") return "";
-      return b.command_topic ? "" : "Manca il topic di comando";
+      return b.command_topic ? "" : t("The command topic is missing");
     }
-    if (w.type === "climate") return b.current_topic || b.target_state_topic ? "" : "Mancano i topic della temperatura";
-    if (!b.state_topic) return "Manca il topic di stato";
-    return w.type !== "sensor" && !b.command_topic ? "Manca il topic di comando" : "";
+    if (w.type === "climate") return b.current_topic || b.target_state_topic ? "" : t("The temperature topics are missing");
+    if (!b.state_topic) return t("The state topic is missing");
+    return w.type !== "sensor" && !b.command_topic ? t("The command topic is missing") : "";
   }
 
-  // ------------------------------------------------------------- trascinamento
+  // ------------------------------------------------------------- dragging
   const toCell = (e) => { const r = elScreen.getBoundingClientRect(), c = cell(); return [((e.clientX - r.left) / scale - c.x0) / c.cw, ((e.clientY - r.top) / scale - c.y0) / c.ch]; };
-  /** Segue il puntatore finché non viene rilasciato; Esc annulla. */
+  /** Follows the pointer until it is released; Esc cancels. */
   function track(move, end) {
     const stop = (ok) => (e) => {
       window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", cancel); window.removeEventListener("keydown", key, true);
@@ -717,7 +718,7 @@ async function pageComposer(root) {
     if (document.activeElement) document.activeElement.blur();
     if (sel !== w.id) { sel = w.id; lastKey = null; renderScreen(); renderProps(); }
     const o = D.orient, pg = page(), [sx, sy] = toCell(e), start = clone(w[o]);
-    // spostando un riquadro si spostano anche gli elementi che contiene
+    // moving a panel also moves the widgets it contains
     const group = w.type === "panel" && !resize ? pg.widgets.filter((x) => x.id === w.id || (x.type !== "panel" && x[o] && inside(x[o], start))) : [w];
     const from = group.map((x) => clone(x[o])), ids = group.map((x) => x.id);
     let next = from, good = true, moved = false;
@@ -733,11 +734,11 @@ async function pageComposer(root) {
       group.forEach((x, i) => { const el = elScreen.querySelector(`[data-id="${x.id}"]`); if (el) { position(el, next[i]); el.classList.toggle("bad", !good); el.classList.add("drag"); } });
     }, (ok) => {
       if (ok && moved && good) change(() => group.forEach((x, i) => x[o] = next[i]));
-      else if (ok && moved) toast("Lì c'è già un altro elemento", "err");
+      else if (ok && moved) toast(t("There is already another widget there"), "err");
       renderScreen(); renderProps();
     });
   }
-  /** Rende trascinabile una voce della colonna sinistra (tocco semplice = aggiunge). */
+  /** Makes an entry of the left column draggable (a simple tap = adds it). */
   function dragSource(el, type, entity) {
     el.addEventListener("pointerdown", (e) => {
       if (e.button) return;
@@ -759,20 +760,20 @@ async function pageComposer(root) {
         if (!ok) return;
         if (!far) addWidget(type, entity);
         else if (r && good) addWidget(type, entity, r);
-        else if (r) toast("Lì c'è già un altro elemento", "err");
+        else if (r) toast(t("There is already another widget there"), "err");
       });
     });
     return el;
   }
   elStage.addEventListener("pointerdown", (e) => { if (e.target.closest(".cmp-w")) return; if (sel) { sel = null; renderScreen(); renderProps(); } });
 
-  // ------------------------------------------------------------- proprietà
+  // ------------------------------------------------------------- properties
   async function pickIcon(cur) {
-    return modal({ title: "Scegli l'icona", iconName: "app", wide: true, actions: [{ label: "Annulla" }],
+    return modal({ title: t("Choose the icon"), iconName: "app", wide: true, actions: [{ label: t("Cancel") }],
       body: h("div.cmp-icons", Object.keys(HUD_ICONS).map((n) => h("button" + (n === cur ? ".on" : ""), { title: n, onclick: (e) => { chosen = n; e.currentTarget.closest(".modal").querySelector(".modal-foot .btn").click(); } }, hudIcon(n)))) });
   }
   let chosen = null;
-  const iconField = (obj, def) => h("button.btn", { onclick: async () => { chosen = null; await pickIcon(obj.icon); if (chosen) { change(() => obj.icon = chosen); renderAll(); } } }, hudIcon(obj.icon || def), "Cambia icona");
+  const iconField = (obj, def) => h("button.btn", { onclick: async () => { chosen = null; await pickIcon(obj.icon); if (chosen) { change(() => obj.icon = chosen); renderAll(); } } }, hudIcon(obj.icon || def), t("Change icon"));
 
   function renderProps() {
     const w = widget();
@@ -784,92 +785,92 @@ async function pageComposer(root) {
       if (type === NUM) return field(label, input({ type: "number", step: "any", value: b[k] ?? "", placeholder: ph || "", oninput: (e) => { const n = parseFloat(e.target.value); setBind(k, isNaN(n) ? null : k === "precision" ? clamp(Math.round(n), 0, 6) : n); } }));
       if (type === LIST) return field(label, input({ value: (b[k] || []).join(", "), placeholder: ph || "", oninput: (e) => setBind(k, e.target.value.split(",").map((x) => x.trim()).filter(Boolean)) }));
       const inp = input({ value: b[k] ?? "", placeholder: ph || "", list: type === TOPIC ? "cmp-topics" : null, spellcheck: "false", oninput: (e) => setBind(k, type === TOPIC ? e.target.value.trim() : e.target.value) });
-      return field(label, type === TOPIC ? h("div.input-group", inp, h("button.btn.icon", { title: "Ascolta i topic in transito", onclick: () => listen((t) => { inp.value = t; setBind(k, t); }) }, icon("mqtt"))) : inp);
+      return field(label, type === TOPIC ? h("div.input-group", inp, h("button.btn.icon", { title: t("Listen to the passing topics"), onclick: () => listen((t) => { inp.value = t; setBind(k, t); }) }, icon("mqtt"))) : inp);
     };
     const setFlag = (x, k, v) => { if (v) x[k] = true; else delete x[k]; };
-    /** Pulsante che copia un'opzione su tutti gli elementi dello stesso tipo; assente se sono già uguali. */
+    /** Button that copies an option to all the widgets of the same type; absent if they are already equal. */
     const sameForAll = (k, text) => {
       const all = L().pages.flatMap((p) => p.widgets).filter((x) => x.type === w.type);
-      return all.some((x) => !x[k] !== !w[k]) ? h("button.btn.sm", { onclick: () => { change(() => all.forEach((x) => setFlag(x, k, w[k]))); renderAll(); toast("Applicato in tutte le schede: ricorda di salvare"); } }, text) : null;
+      return all.some((x) => !x[k] !== !w[k]) ? h("button.btn.sm", { onclick: () => { change(() => all.forEach((x) => setFlag(x, k, w[k]))); renderAll(); toast(t("Applied in all the tabs: remember to save")); } }, text) : null;
     };
-    const parts = [h("h3", T.name), field("Titolo", input({ value: w.title, oninput: (e) => { change(() => w.title = e.target.value, w.id + "title"); upd("title"); } }))];
+    const parts = [h("h3", T.name), field(t("Title"), input({ value: w.title, oninput: (e) => { change(() => w.title = e.target.value, w.id + "title"); upd("title"); } }))];
     const hasIcon = w.type !== "panel" && w.type !== "camera" && (w.type !== "climate" || (b.min != null && b.max != null));
-    if (w.type !== "panel" && !w.no_icon) parts.push(field("Icona", iconField(w, T.icon)));
-    if (hasIcon) parts.push(toggle(!w.no_icon, "Mostra l'icona", (v) => { change(() => setFlag(w, "no_icon", !v)); renderScreen(); renderProps(); }), sameForAll("no_icon", "Applica a tutti i simili"));
+    if (w.type !== "panel" && !w.no_icon) parts.push(field(t("Icon"), iconField(w, T.icon)));
+    if (hasIcon) parts.push(toggle(!w.no_icon, t("Show the icon"), (v) => { change(() => setFlag(w, "no_icon", !v)); renderScreen(); renderProps(); }), sameForAll("no_icon", t("Apply to all similar ones")));
     if (w.type === "button") {
-      parts.push(field("Quando si preme", select([["", "Invia un comando MQTT"], ["page", "Apre una scheda"], ["reboot", "Riavvia il tablet"], ["poweroff", "Spegne il tablet"]], b.action === "mqtt" ? "" : b.action || "", { onchange: (e) => { setBind("action", e.target.value); renderProps(); } })));
-      if (b.action === "page") parts.push(field("Scheda da aprire", select([["", "—"], ...L().pages.map((p) => [p.name, p.name])], b.page || "", { onchange: (e) => setBind("page", e.target.value) })));
+      parts.push(field(t("When pressed"), select([["", t("Sends an MQTT command")], ["page", t("Opens a tab")], ["reboot", t("Restarts the tablet")], ["poweroff", t("Turns the tablet off")]], b.action === "mqtt" ? "" : b.action || "", { onchange: (e) => { setBind("action", e.target.value); renderProps(); } })));
+      if (b.action === "page") parts.push(field(t("Tab to open"), select([["", "—"], ...L().pages.map((p) => [p.name, p.name])], b.page || "", { onchange: (e) => setBind("page", e.target.value) })));
     }
-    if (["button", "switch", "lock"].includes(w.type)) parts.push(b.action === "reboot" || b.action === "poweroff" ? h("div.hint", "Chiede sempre conferma.") : toggle(w.confirm, "Chiedi conferma", (v) => change(() => w.confirm = v)));
+    if (["button", "switch", "lock"].includes(w.type)) parts.push(b.action === "reboot" || b.action === "poweroff" ? h("div.hint", t("Always asks for confirmation.")) : toggle(w.confirm, t("Ask for confirmation"), (v) => change(() => w.confirm = v)));
     if (w.type === "switch") {
-      parts.push(field("Aspetto", segmented([["toggle", "Con levetta"], ["plain", "Solo sfondo"]], w.plain ? "plain" : "toggle", (v) => { change(() => setFlag(w, "plain", v === "plain")); renderScreen(); renderProps(); }),
-        "«Solo sfondo»: da acceso il riquadro diventa più chiaro. Si tocca sempre ovunque."), sameForAll("plain", "Applica a tutti gli interruttori"));
+      parts.push(field(t("Look"), segmented([["toggle", t("With toggle")], ["plain", t("Background only")]], w.plain ? "plain" : "toggle", (v) => { change(() => setFlag(w, "plain", v === "plain")); renderScreen(); renderProps(); }),
+        t("«Background only»: when on, the tile becomes lighter. It can always be tapped anywhere.")), sameForAll("plain", t("Apply to all the switches")));
     }
-    const AGE = { switch: "Mostra da quanto tempo è in questo stato", lock: "Mostra da quanto tempo è in questo stato", button: "Mostra quando è stato premuto", sensor: "Mostra da quanto tempo è aggiornato", climate: "Mostra da quanto tempo è aggiornato", camera: "Mostra da quanto tempo è l'immagine" }[w.type];
+    const AGE = { switch: t("Show how long it has been in this state"), lock: t("Show how long it has been in this state"), button: t("Show when it was pressed"), sensor: t("Show how long ago it was updated"), climate: t("Show how long ago it was updated"), camera: t("Show how old the image is") }[w.type];
     if (AGE && !(w.type === "camera" && b.refresh == null) && !["page", "reboot", "poweroff"].includes(b.action)) {
       parts.push(toggle(w.age, AGE, (v) => { change(() => setFlag(w, "age", v)); renderScreen(); renderProps(); }),
-        w.age && w.type !== "camera" ? h("div.hint", w.type === "button" ? "Conta solo le pressioni fatte su questo tablet." : `Il tempo compare dal primo ${["switch", "lock"].includes(w.type) ? "cambio di stato" : "aggiornamento"} che il tablet riceve.`) : null,
-        sameForAll("age", "Applica a tutti i simili"));
+        w.age && w.type !== "camera" ? h("div.hint", w.type === "button" ? t("Only the presses made on this tablet count.") : ["switch", "lock"].includes(w.type) ? t("The time appears from the first change of state the tablet receives.") : t("The time appears from the first update the tablet receives.")) : null,
+        sameForAll("age", t("Apply to all similar ones")));
     }
     if (w.type === "camera") parts.push(...cameraProps(w, b));
     else if (w.type !== "panel" && !["page", "reboot", "poweroff"].includes(b.action)) {
       const e = devices.entities.find((x) => x.uid === b.uid);
-      parts.push(h("h3", "Collegamento MQTT"),
-        h("div.cmp-dev-now", b.uid ? h("div", h("b", b.device || b.uid), h("div.hint", e ? e.name : "")) : h("div.hint", "Nessun dispositivo: scegline uno o compila i campi"),
-          h("button.btn.sm", { onclick: () => pickDevice(w) }, icon("search"), "Scegli")),
+      parts.push(h("h3", t("MQTT binding")),
+        h("div.cmp-dev-now", b.uid ? h("div", h("b", b.device || b.uid), h("div.hint", e ? e.name : "")) : h("div.hint", t("No device: choose one or fill in the fields")),
+          h("button.btn.sm", { onclick: () => pickDevice(w) }, icon("search"), t("Choose"))),
         problem(w) ? h("div.alert.warn", icon("alert"), problem(w)) : null,
-        h("details.more", { open: !b.uid }, h("summary", "Topic e comandi"), h("div.form.mt", FIELDS[w.type].map(mk))));
+        h("details.more", { open: !b.uid }, h("summary", t("Topics and commands")), h("div.form.mt", FIELDS[w.type].map(mk))));
     }
     const pos = (k, label) => field(label, input({ type: "number", min: 0, value: w[o][k], onchange: (e) => {
       const r = Object.assign({}, w[o], { [k]: Math.round(+e.target.value) || 0 }), min = T.min;
       r.w = Math.max(r.w, min[0]); r.h = Math.max(r.h, min[1]);
-      if (free(page(), w.type, r, o, [w.id])) { change(() => w[o] = r); renderScreen(); } else toast("Posizione occupata o fuori dallo schermo", "err");
+      if (free(page(), w.type, r, o, [w.id])) { change(() => w[o] = r); renderScreen(); } else toast(t("Position taken or outside the screen"), "err");
       renderProps();
     } }));
-    if (w[o]) parts.push(h("h3", o === "land" ? "Posizione (orizzontale)" : "Posizione (verticale)"), h("div.cmp-pos", pos("x", "X"), pos("y", "Y"), pos("w", "Largh."), pos("h", "Alt.")));
+    if (w[o]) parts.push(h("h3", o === "land" ? t("Position (landscape)") : t("Position (portrait)")), h("div.cmp-pos", pos("x", "X"), pos("y", "Y"), pos("w", t("Width")), pos("h", t("Height"))));
     parts.push(h("div.row.mt",
-      h("button.btn.sm", { onclick: () => duplicate(w) }, icon("plus"), "Duplica"),
-      w[o] ? h("button.btn.sm", { title: "Resta nell'altro orientamento", onclick: () => { change(() => delete w[o]); sel = null; renderAll(); } }, icon("eye"), "Nascondi qui") : null,
-      h("button.btn.sm.ghost-danger", { onclick: remove }, icon("trash"), "Elimina")));
+      h("button.btn.sm", { onclick: () => duplicate(w) }, icon("plus"), t("Duplicate")),
+      w[o] ? h("button.btn.sm", { title: t("It stays in the other orientation"), onclick: () => { change(() => delete w[o]); sel = null; renderAll(); } }, icon("eye"), t("Hide here")) : null,
+      h("button.btn.sm.ghost-danger", { onclick: remove }, icon("trash"), t("Delete"))));
     elProps.replaceChildren(...parts.filter(Boolean));
   }
   function renderPageProps() {
     const pg = page(), i = D.page, pages = L().pages;
     const shift = (d) => { const j = i + d; if (j < 0 || j >= pages.length) return; change(() => { [pages[i], pages[j]] = [pages[j], pages[i]]; }); D.page = j; renderAll(); };
-    elProps.replaceChildren(h("h3", "Scheda"),
-      field("Nome", input({ value: pg.name, onchange: (e) => {
+    elProps.replaceChildren(h("h3", t("Tab")),
+      field(t("Name"), input({ value: pg.name, onchange: (e) => {
         const name = e.target.value.trim(), old = pg.name;
         if (!name || name === old) { e.target.value = old; return; }
-        if (pages.some((p) => p !== pg && p.name === name)) { e.target.value = old; return toast("C'è già una scheda con questo nome", "err"); }
-        // anche i pulsanti che la aprono devono seguire il nuovo nome
+        if (pages.some((p) => p !== pg && p.name === name)) { e.target.value = old; return toast(t("There is already a tab with this name"), "err"); }
+        // the buttons that open it must follow the new name too
         change(() => { pg.name = name; pages.forEach((p) => p.widgets.forEach((w) => { if (w.bind && w.bind.action === "page" && w.bind.page === old) w.bind.page = name; })); });
         renderPages(); renderScreen();
       } })),
-      field("Icona", iconField(pg, "layers")),
-      h("div.row", h("button.btn.sm", { onclick: () => shift(-1), disabled: i === 0 }, "← Sposta"), h("button.btn.sm", { onclick: () => shift(1), disabled: i === pages.length - 1 }, "Sposta →"),
+      field(t("Icon"), iconField(pg, "layers")),
+      h("div.row", h("button.btn.sm", { onclick: () => shift(-1), disabled: i === 0 }, t("← Move")), h("button.btn.sm", { onclick: () => shift(1), disabled: i === pages.length - 1 }, t("Move →")),
         h("button.btn.sm.ghost-danger", { disabled: pages.length < 2, onclick: async () => {
-          if (pg.widgets.length && !await confirmBox(`Eliminare la scheda «${pg.name}»?`, `Contiene ${pg.widgets.length} elementi. Si può annullare finché resti in questa pagina.`, "Elimina")) return;
+          if (pg.widgets.length && !await confirmBox(t("Delete the tab «{name}»?", { name: pg.name }), t("It contains {n} widgets. It can be undone as long as you stay on this page.", { n: pg.widgets.length }), t("Delete"))) return;
           change(() => pages.splice(i, 1)); renderAll();
-        } }, icon("trash"), "Elimina")),
-      h("div.hint.mt", "Seleziona un elemento per modificarlo. Frecce = sposta, Canc = elimina, Ctrl+D = duplica."));
+        } }, icon("trash"), t("Delete"))),
+      h("div.hint.mt", t("Select a widget to edit it. Arrows = move, Del = delete, Ctrl+D = duplicate.")));
   }
   function remove() { const w = widget(); if (!w) return; change(() => page().widgets.splice(page().widgets.indexOf(w), 1)); sel = null; renderAll(); }
   function duplicate(w) {
     const pg = page(), c = Object.assign(clone(w), { id: newId() });
     let any = false;
     ["land", "port"].forEach((o) => { if (!w[o]) return; const r = firstFree(pg, w.type, [w[o].w, w[o].h], o); if (r) { c[o] = r; any = any || o === D.orient; } else delete c[o]; });
-    if (!any) return toast("Non c'è spazio per una copia", "err");
+    if (!any) return toast(t("There is no room for a copy"), "err");
     change(() => pg.widgets.push(c)); sel = c.id; renderAll();
   }
   async function pickDevice(w) {
     const list = devices.entities.filter((e) => e.kind === w.type);
-    const q = input({ placeholder: "Cerca…" }), box = h("div.cmp-pick");
+    const q = input({ placeholder: t("Search…") }), box = h("div.cmp-pick");
     let pick = null;
     const draw = () => box.replaceChildren(...list.filter((e) => `${e.name} ${e.device} ${e.area}`.toLowerCase().includes(q.value.toLowerCase())).map((e) =>
-      h("div.list-item", { onclick: (ev) => { pick = e; ev.currentTarget.closest(".modal").querySelector(".modal-foot .btn").click(); } }, h("div.grow", h("div.title", e.name), h("div.sub", [e.device, e.area, e.model].filter(Boolean).join(" · "))), e.online === false ? h("span.badge.warn", "non risponde") : null)));
+      h("div.list-item", { onclick: (ev) => { pick = e; ev.currentTarget.closest(".modal").querySelector(".modal-foot .btn").click(); } }, h("div.grow", h("div.title", e.name), h("div.sub", [e.device, e.area, e.model].filter(Boolean).join(" · "))), e.online === false ? h("span.badge.warn", t("not answering")) : null)));
     q.oninput = draw; draw();
-    if (!list.length) box.replaceChildren(h("div.empty", "Nessun dispositivo di questo tipo. Premi «Cerca dispositivi» nella colonna a sinistra."));
-    await modal({ title: `Dispositivo per «${w.title}»`, wide: true, iconName: "search", body: h("div", q, box), actions: [{ label: "Annulla" }] });
+    if (!list.length) box.replaceChildren(h("div.empty", t("No device of this type. Press «Search devices» in the left column.")));
+    await modal({ title: t("Device for «{name}»", { name: w.title }), wide: true, iconName: "search", body: h("div", q, box), actions: [{ label: t("Cancel") }] });
     if (pick) { change(() => bindTo(w, pick)); renderAll(); }
   }
   async function listen(use) {
@@ -880,13 +881,13 @@ async function pageComposer(root) {
     const go = h("button.btn.primary", { onclick: (e) => busy(e.currentTarget, async () => {
       const r = await POST("/gui/listen", { filter: filter.value, seconds: 6 });
       heard = r.topics; draw(); fillTopics();
-      if (!heard.length) box.replaceChildren(h("div.empty", "Nessun messaggio: prova ad azionare il dispositivo durante l'ascolto"));
-    }).catch(() => {}) }, icon("mqtt"), "Ascolta 6 secondi");
-    await modal({ title: "Topic in transito", wide: true, iconName: "mqtt", body: h("div", h("div.input-group", filter, go), h("div.hint.mt", "# = tutti; per esempio «casa/#» solo quelli che iniziano con casa/. Clicca un topic per usarlo."), box), actions: [{ label: "Chiudi" }] });
+      if (!heard.length) box.replaceChildren(h("div.empty", t("No message: try operating the device while listening")));
+    }).catch(() => {}) }, icon("mqtt"), t("Listen for 6 seconds"));
+    await modal({ title: t("Passing topics"), wide: true, iconName: "mqtt", body: h("div", h("div.input-group", filter, go), h("div.hint.mt", t("# = all; for example «home/#» only those starting with home/. Click a topic to use it.")), box), actions: [{ label: t("Close") }] });
     if (picked) use(picked);
   }
 
-  // ------------------------------------------------------------- tastiera
+  // ------------------------------------------------------------- keyboard
   const onKey = (e) => {
     if (document.querySelector(".modal-back") || /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName)) return;
     const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), w = widget();

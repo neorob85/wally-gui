@@ -1,4 +1,4 @@
-//! Decoder H.264 delle telecamere: quello hardware del tablet se c'è, altrimenti la CPU (`ffmpeg`).
+//! H.264 decoder of the cameras: the hardware one of the tablet if there is one, otherwise the CPU (`ffmpeg`).
 
 use crate::ffmpeg;
 #[cfg(feature = "kms")]
@@ -13,7 +13,7 @@ pub enum Decoder {
 
 impl Decoder {
     pub fn new() -> Result<Decoder, String> {
-        // Il ripiego vale solo se l'hardware manca: se c'è ma dà errore, l'errore va mostrato.
+        // The fallback applies only if the hardware is missing: if it is there but fails, the error must be shown.
         #[cfg(feature = "kms")]
         if mfc::present() {
             return mfc::Decoder::new().map(Decoder::Hardware);

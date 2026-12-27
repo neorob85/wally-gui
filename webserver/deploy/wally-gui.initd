@@ -1,0 +1,42 @@
+#!/sbin/openrc-run
+# Display app wally-gui: starts at boot, runs as the system user "wally", restarted if it stops.
+# Its files are listed in gui/src/paths.rs.
+
+name="wally-gui"
+description="Wall panel for MQTT/Home Assistant (Slint on KMS)"
+
+command="/opt/wally/current/wally-gui"
+command_user="wally:wally"
+supervisor="supervise-daemon"
+respawn_delay=3
+respawn_max=0
+output_log="/var/log/wally/gui.log"
+error_log="/var/log/wally/gui.log"
+export HOME=/var/lib/wally/state
+
+depend() {
+	need localmount
+	after udev udev-postmount iwd
+}
+
+# kernel text console (fbcon): it must be unbound, otherwise it writes over the panel
+fbcon_bind() {
+	for v in /sys/class/vtconsole/vtcon*; do
+		grep -q "frame buffer" "$v/name" 2>/dev/null && echo "$1" > "$v/bind"
+	done
+	return 0
+}
+
+start_pre() {
+	checkpath -d -o root:root -m 0755 /var/log/wally
+	# the log must not grow forever
+	[ -f "$output_log" ] && [ "$(wc -c < "$output_log")" -gt 1048576 ] && mv -f "$output_log" "$output_log.1"
+	checkpath -f -o wally:wally -m 0644 "$output_log"
+	# files exchanged with the web panel (screenshots, camera tests)
+	checkpath -d -o wally:wally -m 0770 /run/wally
+	fbcon_bind 0
+}
+
+stop_post() {
+	fbcon_bind 1
+}

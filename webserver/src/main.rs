@@ -1,7 +1,8 @@
-// tab3-web: pannello web di configurazione del Samsung SM-T310 (postmarketOS).
+// wally-web: web panel to configure and update the wall tablets (postmarketOS / Alpine).
 //
-// Un solo programma: API REST + pagine web incorporate (cartella web/) + terminale WebSocket.
-// Gira come root (servizio OpenRC tab3-web) e ascolta sulla porta di /etc/tab3/web.toml (80).
+// A single program: REST API + embedded web pages (web/ folder) + WebSocket terminal.
+// It runs as root (OpenRC service wally-web) and listens on the port set in
+// /var/lib/wally/config/web.toml (80). The files it uses are listed in gui/src/paths.rs.
 
 mod cameras_api;
 mod onvif;
@@ -13,13 +14,15 @@ mod term;
 mod update;
 mod util;
 mod wifi;
-// Formato del layout e parser della discovery: gli stessi file dell'app grafica
+// Layout format, discovery parser and file paths: the same files as the display app
 #[path = "../../gui/src/cameras.rs"]
 mod cameras;
 #[path = "../../gui/src/discovery.rs"]
 mod discovery;
 #[path = "../../gui/src/layout.rs"]
 mod layout;
+#[path = "../../gui/src/paths.rs"]
+mod paths;
 
 use axum::extract::DefaultBodyLimit;
 use axum::http::{header, StatusCode, Uri};
@@ -28,12 +31,12 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::json;
 
-/// Pagine web incorporate nel programma al momento della compilazione.
+/// Web pages embedded in the program at build time.
 #[derive(rust_embed::Embed)]
 #[folder = "web/"]
 struct Assets;
 
-/// Icone e font dell'app grafica, usati dall'anteprima del composer (percorso `hud/...`).
+/// Icons and fonts of the display app, used by the composer preview (path `hud/...`).
 #[derive(rust_embed::Embed)]
 #[folder = "../gui/assets/"]
 struct HudAssets;
@@ -52,14 +55,14 @@ async fn static_handler(uri: Uri) -> Response {
             let cache = if path.starts_with("vendor/") { "public, max-age=86400" } else { "no-cache" };
             ([(header::CONTENT_TYPE, mime.as_ref().to_string()), (header::CACHE_CONTROL, cache.to_string())], file.data).into_response()
         }
-        None => (StatusCode::NOT_FOUND, "non trovato").into_response(),
+        None => (StatusCode::NOT_FOUND, "not found").into_response(),
     }
 }
 
 #[tokio::main]
 async fn main() {
     let cfg = settings::load();
-    if !std::path::Path::new(&settings::file(settings::PATH)).exists() {
+    if !paths::web_config().exists() {
         let _ = settings::save(&cfg);
     }
     if settings::test_root().is_none() {
@@ -67,6 +70,7 @@ async fn main() {
             sys::repair_ntp().await;
             sys::repair_audio().await;
         });
+        tokio::spawn(update::migrate_later());
     }
 
     let api = Router::new()
@@ -104,16 +108,17 @@ async fn main() {
         .route("/update/install", post(update::install_remote))
         .route("/update/upload", post(update::upload).layer(DefaultBodyLimit::max(128 * 1024 * 1024)))
         .route("/update/rollback", post(update::rollback))
-        .route("/terminal", get(term::ws));
+        .route("/terminal", get(term::ws))
+        .layer(axum::middleware::from_fn(util::language_layer));
 
     let app = Router::new().nest("/api", api).fallback(static_handler);
 
     tokio::spawn(update::auto_loop());
 
-    // nelle prove sul PC solo da questo computer: il pannello non ha login e offre un terminale
+    // during tests on a PC only from this computer: the panel has no login and offers a terminal
     let ip = if settings::test_root().is_some() { "127.0.0.1" } else { "0.0.0.0" };
     let addr = format!("{ip}:{}", cfg.port);
-    let listener = tokio::net::TcpListener::bind(&addr).await.unwrap_or_else(|e| panic!("impossibile ascoltare su {addr}: {e}"));
-    println!("tab3-web {} (firmware {}) su http://{addr}", env!("CARGO_PKG_VERSION"), update::current_version());
-    axum::serve(listener, app).await.expect("server terminato");
+    let listener = tokio::net::TcpListener::bind(&addr).await.unwrap_or_else(|e| panic!("cannot listen on {addr}: {e}"));
+    println!("wally-web {} (firmware {}) on http://{addr}", env!("CARGO_PKG_VERSION"), update::current_version());
+    axum::serve(listener, app).await.expect("server stopped");
 }

@@ -1,5 +1,5 @@
-//! Client MQTT in un thread separato. I messaggi arrivano alla UI tramite una callback;
-//! dopo ogni (ri)connessione si iscrive di nuovo a tutti i topic del layout.
+//! MQTT client in a separate thread. Messages reach the UI through a callback;
+//! after every (re)connection it subscribes again to all the topics of the layout.
 
 use rumqttc::{Client, Event, Incoming, MqttOptions, QoS};
 use std::collections::BTreeSet;
@@ -11,7 +11,7 @@ use crate::config::MqttConfig;
 pub enum Msg {
     Connected,
     Disconnected(String),
-    /// topic, valore, e se è un valore conservato dal broker (non un aggiornamento di adesso)
+    /// topic, value, and whether it is a value retained by the broker (not an update of right now)
     Publish(String, String, bool),
 }
 
@@ -53,16 +53,16 @@ impl Mqtt {
                         Ok(_) => {}
                         Err(e) => {
                             on_msg(Msg::Disconnected(e.to_string()));
-                            std::thread::sleep(Duration::from_secs(3)); // poi rumqttc riprova
+                            std::thread::sleep(Duration::from_secs(3)); // then rumqttc tries again
                         }
                     }
                 }
             })
-            .expect("thread mqtt");
+            .expect("mqtt thread");
         mqtt
     }
 
-    /// Sostituisce l'elenco dei topic: si iscrive a quelli nuovi e lascia quelli non più usati.
+    /// Replaces the topic list: subscribes to the new ones and leaves those no longer used.
     pub fn set_topics(&self, new: BTreeSet<String>) {
         let mut cur = self.topics.lock().unwrap();
         for t in cur.difference(&new) {
@@ -77,7 +77,7 @@ impl Mqtt {
     pub fn publish(&self, topic: &str, payload: &str) {
         println!("→ {topic} = {payload}");
         if let Err(e) = self.client.try_publish(topic, QoS::AtLeastOnce, false, payload.as_bytes().to_vec()) {
-            eprintln!("pubblicazione fallita su {topic}: {e}");
+            eprintln!("publish failed on {topic}: {e}");
         }
     }
 }

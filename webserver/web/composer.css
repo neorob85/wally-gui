@@ -1,6 +1,6 @@
-/* tab3 · composer */
-@font-face { font-family: "Tab3 Sans"; src: url("hud/Tab3Sans-Regular.ttf"); font-weight: 400; }
-@font-face { font-family: "Tab3 Sans"; src: url("hud/Tab3Sans-Bold.ttf"); font-weight: 700; }
+/* Wally · composer */
+@font-face { font-family: "Wally Sans"; src: url("hud/WallySans-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "Wally Sans"; src: url("hud/WallySans-Bold.ttf"); font-weight: 700; }
 
 .page.wide { max-width: none; padding: 16px 20px 40px; }
 .cmp-bar, .cmp-pages { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }

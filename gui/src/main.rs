@@ -1,12 +1,12 @@
-// tab3-gui: pannello HUD per MQTT / Home Assistant (postmarketOS, Slint su KMS).
+// wally-gui: HUD wall panel for MQTT / Home Assistant (postmarketOS, Slint on KMS).
 //
-// Funzionamento:
-//  1. legge `layout.json` (accanto a config.toml), creato con il composer del pannello web:
-//     schede, elementi, posizioni e topic MQTT;
-//  2. si collega al broker e si iscrive SOLO ai topic del layout (nessuna discovery);
-//  3. aggiorna gli elementi della scheda aperta quando arrivano nuovi valori;
-//  4. i tocchi pubblicano sui topic di comando;
-//  5. se `layout.json` cambia, lo ricarica senza riavviarsi.
+// How it works:
+//  1. reads `layout.json` (see `paths`), made with the composer of the web panel:
+//     tabs, widgets, positions and MQTT topics;
+//  2. connects to the broker and subscribes ONLY to the topics of the layout (no discovery);
+//  3. updates the widgets of the open tab when new values arrive;
+//  4. touches publish on the command topics;
+//  5. if `layout.json` changes, it reloads it without restarting.
 
 slint::include_modules!();
 
@@ -26,6 +26,7 @@ mod mfc;
 mod mqtt;
 #[cfg(feature = "desktop")]
 mod offscreen;
+mod paths;
 mod screen;
 
 use cameras::{Camera, Cameras};
@@ -33,44 +34,44 @@ use layout::{Bind, Layout, Widget};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
-/// Stato completo, vive nel thread dell'interfaccia.
+/// Whole state, lives in the interface thread.
 struct State {
     layout: Option<Layout>,
     layout_error: String,
-    values: HashMap<String, String>, // topic → ultimo payload
+    values: HashMap<String, String>, // topic → last payload
     connected: bool,
-    dirty: bool,                     // valori cambiati: ricalcolare gli elementi
-    rebuild: bool,                   // layout, scheda o schermo cambiati: ricostruirli
+    dirty: bool,                     // values changed: recompute the widgets
+    rebuild: bool,                   // layout, tab or screen changed: rebuild them
     page: usize,
-    shown: Vec<(Widget, Tile)>,      // elementi della scheda aperta: definizione e parte fissa
+    shown: Vec<(Widget, Tile)>,      // widgets of the open tab: definition and fixed part
     size: (f32, f32),
     broker: String,
-    renderer: &'static str,          // "GPU" o "CPU", per il pannello web
+    renderer: &'static str,          // "GPU" or "CPU", for the web panel
     accent: (u8, u8, u8),
     dark: bool,
-    gauges: HashMap<i32, Image>,     // indicatori circolari già disegnati
+    gauges: HashMap<i32, Image>,     // round gauges already drawn
     cameras: Cameras,
-    views: Vec<View>,                // telecamere della scheda aperta, nell'ordine di Cams.list
-    full: Option<String>,            // id dell'elemento a schermo intero
+    views: Vec<View>,                // cameras of the open tab, in the order of Cams.list
+    full: Option<String>,            // id of the full-screen widget
     muted: bool,
     volumes: Volumes,
     ages: ages::Ages,
     screen_on: bool,
-    cams_dirty: bool,                // decidere di nuovo quali telecamere devono funzionare
+    cams_dirty: bool,                // decide again which cameras must run
 }
 
-/// Telecamera mostrata da un elemento della scheda aperta.
+/// Camera shown by a widget of the open tab.
 struct View {
-    id: String, // elemento del layout
+    id: String, // layout widget
     bind: Bind,
     camera: Option<Camera>,
     running: Option<(camera::Mode, camera::Stream)>,
-    last: Option<i64>, // ora dell'ultima immagine
+    last: Option<i64>, // time of the last picture
 }
 
 impl State {
@@ -82,16 +83,16 @@ impl State {
         self.value(topic)?.trim().parse().ok()
     }
 
-    /// Stato dell'elemento, estratto dal JSON se è indicato un campo.
+    /// State of the widget, taken from the JSON if a field is given.
     fn state(&self, b: &Bind) -> Option<String> {
         extract(self.value(&b.state_topic)?, &b.json_key)
     }
 
-    /// Annota l'orario di un valore appena arrivato (o già presente, dopo un cambio di layout).
+    /// Notes the time of a value that just arrived (or was already there, after a layout change).
     fn note(&mut self, topic: &str, retained: bool) {
         let (Some(raw), Some(l)) = (self.values.get(topic), &self.layout) else { return };
         let now = ages::now();
-        // più elementi possono usare lo stesso valore: si annota una volta sola
+        // several widgets can use the same value: it is noted only once
         let mut done = BTreeSet::new();
         for w in l.pages.iter().flat_map(|p| &p.widgets) {
             for (t, k) in age_sources(w).into_iter().filter(|(t, _)| *t == topic) {
@@ -102,7 +103,7 @@ impl State {
         }
     }
 
-    /// Dopo un cambio di layout: si annotano i valori già noti e si dimenticano quelli non più usati.
+    /// After a layout change: notes the values already known and forgets those no longer used.
     fn refresh_ages(&mut self) {
         let Some(l) = &self.layout else { return };
         let widgets = || l.pages.iter().flat_map(|p| &p.widgets);
@@ -114,7 +115,7 @@ impl State {
         }
     }
 
-    /// Orario da mostrare: ultimo cambio per gli stati, ultimo aggiornamento per le misure.
+    /// Time to show: last change for states, last update for measurements.
     fn age_of(&self, w: &Widget, cam: i32) -> Option<i64> {
         let records = || age_sources(w).into_iter().filter_map(|(t, k)| self.ages.get(&ages::key(t, k)));
         match w.kind.as_str() {
@@ -129,7 +130,7 @@ impl State {
     fn available(&self, w: &Widget) -> bool {
         let b = &w.bind;
         if w.kind == "panel" || w.kind == "camera" || (w.kind == "button" && !["", "mqtt"].contains(&b.action.as_str())) {
-            return true; // non dipendono dal broker
+            return true; // they do not depend on the broker
         }
         if !self.connected {
             return false;
@@ -148,7 +149,7 @@ impl State {
     }
 }
 
-/// Valore di un topic, estratto dal JSON se è indicato un campo.
+/// Value of a topic, taken from the JSON if a field is given.
 fn extract(raw: &str, json_key: &str) -> Option<String> {
     if json_key.is_empty() {
         return Some(raw.to_string());
@@ -161,7 +162,7 @@ fn extract(raw: &str, json_key: &str) -> Option<String> {
     }
 }
 
-/// Valori (topic, campo JSON) da cui dipende il tempo mostrato da un elemento.
+/// Values (topic, JSON field) the time shown by a widget depends on.
 fn age_sources(w: &Widget) -> Vec<(&str, &str)> {
     let b = &w.bind;
     let list: Vec<(&str, &str)> = match w.kind.as_str() {
@@ -176,11 +177,11 @@ fn or<'a>(s: &'a str, default: &'a str) -> &'a str {
     if s.is_empty() { default } else { s }
 }
 
-/// Numero con la virgola italiana e la precisione richiesta.
+/// Number with the requested precision.
 fn fmt_number(raw: &str, precision: Option<usize>) -> String {
     match (raw.trim().parse::<f64>(), precision) {
-        (Ok(x), Some(p)) => format!("{:.*}", p, x).replace('.', ","),
-        (Ok(x), None) => format!("{x}").replace('.', ","),
+        (Ok(x), Some(p)) => format!("{:.*}", p, x),
+        (Ok(x), None) => format!("{x}"),
         _ => raw.to_string(),
     }
 }
@@ -189,13 +190,13 @@ fn strings<'a>(v: impl Iterator<Item = &'a str>) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(v.map(SharedString::from).collect::<Vec<_>>()))
 }
 
-/// Parte fissa di un elemento: posizione in pixel, titolo, icona, elenco dei modi.
-/// `None` se l'elemento non è previsto in questo orientamento.
+/// Fixed part of a widget: position in pixels, title, icon, list of modes.
+/// `None` if the widget is not placed in this orientation.
 fn base_tile(w: &Widget, l: &Layout, size: (f32, f32), icons: &hud::Icons) -> Option<Tile> {
     let (sw, sh) = size;
     let s = sw.min(sh) / 800.0;
     let (rect, grid) = if sw >= sh { (w.land?, l.grid.land) } else { (w.port?, l.grid.port) };
-    // area utile: sotto la barra superiore (10+76+6) e sopra quella delle schede (6+88+10)
+    // usable area: below the top bar (10+76+6) and above the tab bar (6+88+10)
     let (cx, cy) = (10.0 * s, 92.0 * s);
     let (cw, ch) = ((sw - 20.0 * s) / grid[0] as f32, (sh - 196.0 * s) / grid[1] as f32);
     let pad = 3.0 * s;
@@ -234,7 +235,7 @@ fn base_tile(w: &Widget, l: &Layout, size: (f32, f32), icons: &hud::Icons) -> Op
     })
 }
 
-/// Completa un elemento con i valori arrivati via MQTT.
+/// Completes a widget with the values received over MQTT.
 fn live_tile(st: &mut State, i: usize, icons: &hud::Icons) -> Tile {
     let (w, mut t) = st.shown[i].clone();
     let b = &w.bind;
@@ -245,10 +246,10 @@ fn live_tile(st: &mut State, i: usize, icons: &hud::Icons) -> Tile {
         "switch" => {
             t.on = state.as_deref() == Some(or(&b.state_on, or(&b.payload_on, "ON")));
             t.state = match (t.available, &state) {
-                (false, _) => "non disponibile",
-                (_, None) => "sconosciuto",
-                _ if t.on => "acceso",
-                _ => "spento",
+                (false, _) => "unavailable",
+                (_, None) => "unknown",
+                _ if t.on => "on",
+                _ => "off",
             }
             .into();
         }
@@ -259,10 +260,10 @@ fn live_tile(st: &mut State, i: usize, icons: &hud::Icons) -> Tile {
         "lock" => {
             t.on = state.as_deref() == Some(or(&b.state_locked, "LOCKED"));
             t.state = match (t.available, state.as_deref()) {
-                (false, _) => "non disponibile",
-                (_, None) => "sconosciuto",
-                _ if t.on => "chiusa",
-                (_, Some(s)) if s == or(&b.state_unlocked, "UNLOCKED") => "aperta",
+                (false, _) => "unavailable",
+                (_, None) => "unknown",
+                _ if t.on => "locked",
+                (_, Some(s)) if s == or(&b.state_unlocked, "UNLOCKED") => "unlocked",
                 (_, Some(s)) => s,
             }
             .into();
@@ -277,17 +278,17 @@ fn live_tile(st: &mut State, i: usize, icons: &hud::Icons) -> Tile {
             let mode = st.value(&b.mode_state_topic).unwrap_or("");
             t.mode = mode.into();
             t.fan = st.value(&b.fan_state_topic).unwrap_or("").into();
-            // Se il dispositivo dice cosa sta facendo si mostra quello, altrimenti solo il modo
-            // scelto: "riscaldamento attivo" non va dedotto dalle temperature.
+            // If the device says what it is doing that is shown, otherwise only the chosen mode:
+            // "heating" must not be guessed from the temperatures.
             let action = st.value(&b.action_topic).unwrap_or("");
             t.warm = if action.is_empty() { mode == "heat" } else { action == "heating" };
             t.state = match action {
-                _ if !t.available => "non disponibile",
-                "heating" => "riscaldamento attivo",
-                "cooling" => "raffrescamento attivo",
-                "drying" => "deumidificazione attiva",
-                "fan" => "ventilazione attiva",
-                "idle" => "in attesa",
+                _ if !t.available => "unavailable",
+                "heating" => "heating",
+                "cooling" => "cooling",
+                "drying" => "drying",
+                "fan" => "fan running",
+                "idle" => "idle",
                 _ => layout::mode_label(mode),
             }
             .into();
@@ -303,23 +304,23 @@ fn live_tile(st: &mut State, i: usize, icons: &hud::Icons) -> Tile {
     }
     if w.age && t.available && let (Some(at), Some(now)) = (st.age_of(&w, t.cam), ages::now()) {
         match w.kind.as_str() {
-            // «acceso da 5 min», sulla riga dello stato
-            "switch" | "lock" => t.state = format!("{} da {}", t.state, ages::duration(at, now)).into(),
-            "button" => t.age = format!("premuto {}", ages::ago(at, now)).into(),
+            // «on for 5 min», on the state line
+            "switch" | "lock" => t.state = format!("{} for {}", t.state, ages::duration(at, now)).into(),
+            "button" => t.age = format!("pressed {}", ages::ago(at, now)).into(),
             _ => t.age = ages::ago(at, now).into(),
         }
     }
     t
 }
 
-/// Confronto dei soli campi che possono cambiare, per ridisegnare il meno possibile.
-/// (`gauge` dipende da `value`; l'icona cambia solo con `on`.)
+/// Compares only the fields that can change, to redraw as little as possible.
+/// (`gauge` depends on `value`; the icon changes only with `on`.)
 fn same_tile(a: &Tile, b: &Tile) -> bool {
     a.on == b.on && a.age == b.age && a.available == b.available && a.value == b.value && a.state == b.state
         && a.target == b.target && a.mode == b.mode && a.fan == b.fan && a.warm == b.warm
 }
 
-/// Applica tema e scala: colori, cornici e icone fisse.
+/// Applies theme and scale: colours, frames and fixed icons.
 fn apply_theme(ui: &AppWindow, st: &mut State, icons: &hud::Icons) {
     let theme = st.layout.as_ref().map(|l| l.theme.clone()).unwrap_or_default();
     let s = st.size.0.min(st.size.1) / 800.0;
@@ -344,7 +345,7 @@ fn apply_theme(ui: &AppWindow, st: &mut State, icons: &hud::Icons) {
         t.set_bg2(rgb((224, 239, 247)));
         t.set_text(rgb((8, 35, 59)));
         t.set_muted(rgb((84, 112, 132)));
-        // sul chiaro il testo colorato va scurito per restare leggibile
+        // on a light background coloured text must be darker to stay readable
         t.set_accent_text(rgb((a.0 / 2, (a.1 as u16 * 55 / 100) as u8, (a.2 as u16 * 60 / 100) as u8)));
         t.set_amber(rgb((176, 98, 0)));
         t.set_track(rgb((176, 192, 203)));
@@ -365,8 +366,8 @@ fn apply_theme(ui: &AppWindow, st: &mut State, icons: &hud::Icons) {
     c.set_i_mute(icons.get("mute"));
 }
 
-/// Volumi regolati dallo schermo: elemento → (volume che aveva nel composer, volume scelto).
-/// La scelta vale finché nel composer quel volume non viene cambiato.
+/// Volumes set on the screen: widget → (volume it had in the composer, chosen volume).
+/// The choice lasts until that volume is changed in the composer.
 type Volumes = HashMap<String, (u32, u32)>;
 
 fn volume_of(volumes: &Volumes, v: &View) -> u32 {
@@ -374,24 +375,24 @@ fn volume_of(volumes: &Volumes, v: &View) -> u32 {
     volumes.get(&v.id).filter(|(b, _)| *b == base).map_or(base, |(_, x)| *x)
 }
 
-/// Un passo di volume: multipli di 10, fra 0 e 100.
+/// One volume step: multiples of 10, between 0 and 100.
 fn volume_step(now: u32, up: bool) -> u32 {
     if up { (now / 10 + 1) * 10 } else { now.div_ceil(10).saturating_sub(1) * 10 }.min(100)
 }
 
-/// Cambia il volume della telecamera a schermo intero e lo ricorda.
+/// Changes the volume of the full-screen camera and remembers it.
 fn change_volume(st: &mut State, up: bool) {
     let Some(v) = st.views.iter().find(|v| Some(&v.id) == st.full.as_ref()) else { return };
     let new = volume_step(volume_of(&st.volumes, v), up);
     st.volumes.insert(v.id.clone(), (v.bind.volume.unwrap_or(layout::CAMERA_VOLUME), new));
     (st.muted, st.cams_dirty) = (false, true);
-    if let Err(e) = write_atomic("volumes.json", serde_json::json!(st.volumes).to_string().as_bytes()) {
+    if let Err(e) = write_atomic(&paths::state_dir(), "volumes.json", serde_json::json!(st.volumes).to_string().as_bytes()) {
         eprintln!("volumes.json: {e}");
     }
 }
 
-/// Allinea le telecamere agli elementi della scheda aperta. Quelle già in funzione e ancora
-/// presenti non si interrompono.
+/// Matches the cameras to the widgets of the open tab. Those already running and still
+/// there are not interrupted.
 fn rebuild_cameras(st: &mut State, rows: &VecModel<Cam>) {
     let mut old: Vec<(View, Cam)> = std::mem::take(&mut st.views).into_iter().zip(rows.iter()).collect();
     let mut new_rows = vec![];
@@ -402,7 +403,7 @@ fn rebuild_cameras(st: &mut State, rows: &VecModel<Cam>) {
         let (view, row) = match same.map(|i| old.swap_remove(i)) {
             Some((v, c)) => (View { bind: w.bind.clone(), ..v }, c),
             None => {
-                let status = if camera.is_some() { "" } else { "Telecamera da scegliere nel composer" };
+                let status = if camera.is_some() { "" } else { "Choose the camera in the composer" };
                 (View { id: w.id.clone(), bind: w.bind.clone(), camera, running: None, last: None }, Cam { status: status.into(), ..Default::default() })
             }
         };
@@ -413,8 +414,8 @@ fn rebuild_cameras(st: &mut State, rows: &VecModel<Cam>) {
     st.cams_dirty = true;
 }
 
-/// Avvia e ferma le telecamere: a schermo spento nessuna; a schermo intero solo quella, dal vivo.
-/// Restituisce se ce n'è almeno una in funzione.
+/// Starts and stops the cameras: none with the screen off; in full screen only that one, live.
+/// Returns whether at least one is running.
 fn sync_cameras(ui: &AppWindow, st: &mut State) -> bool {
     let full = st.full.as_ref().and_then(|id| st.views.iter().position(|v| v.id == *id && v.camera.is_some()));
     if full.is_none() {
@@ -430,7 +431,7 @@ fn sync_cameras(ui: &AppWindow, st: &mut State) -> bool {
             None => Some(tile_mode),
         };
         if v.running.as_ref().map(|r| r.0) != mode {
-            v.running = None; // prima si libera il decoder
+            v.running = None; // free the decoder first
             v.running = mode.map(|m| (m, camera::Stream::start(cam.clone(), m, !v.bind.audio.is_empty())));
         }
         let audible = if full.is_some() { !v.bind.audio.is_empty() && !muted } else { v.bind.audio == "always" };
@@ -451,7 +452,7 @@ fn sync_cameras(ui: &AppWindow, st: &mut State) -> bool {
     st.views.iter().any(|v| v.running.is_some())
 }
 
-/// Porta sullo schermo le ultime immagini arrivate.
+/// Puts the latest pictures on the screen.
 fn show_camera_frames(st: &mut State, rows: &VecModel<Cam>) {
     for (i, v) in st.views.iter_mut().enumerate() {
         let Some((_, s)) = &v.running else { continue };
@@ -466,8 +467,8 @@ fn show_camera_frames(st: &mut State, rows: &VecModel<Cam>) {
             v.last = ages::now();
         }
         if let Some(t) = status {
-            // «Collegamento…» sopra un'immagine già presente darebbe solo fastidio
-            row.status = if row.ready && t == "Collegamento…" { "" } else { t.as_str() }.into();
+            // «Connecting…» over a picture already there would only be annoying
+            row.status = if row.ready && t == camera::CONNECTING { "" } else { t.as_str() }.into();
         }
         rows.set_row_data(i, row);
     }
@@ -483,43 +484,36 @@ fn png_rgb(width: u32, height: u32, rgb: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Prova di una telecamera chiesta dal pannello web con il file `cam.request` (la definizione in
-/// JSON): in un thread a parte, lascia `cam.png` e poi `cam.json`, oppure `cam.error`.
+/// Camera test asked by the web panel with the file `cam.request` (the JSON definition): in
+/// a separate thread, it leaves `cam.png` and then `cam.json`, or `cam.error`.
 fn camera_test(request: String) {
     std::thread::spawn(move || {
         let res = serde_json::from_str::<Camera>(&request)
-            .map_err(|_| "richiesta non valida".to_string())
+            .map_err(|_| "invalid request".to_string())
             .and_then(|c| c.check().and_then(|_| camera::test(&c)))
             .and_then(|(f, info)| {
                 let rgb: Vec<u8> = f.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
                 Ok((png_rgb(f.width, f.height, &rgb)?, info))
             });
         let res = match res {
-            Ok((png, info)) => write_atomic("cam.png", &png).and_then(|_| write_atomic("cam.json", info.to_string().as_bytes())),
-            Err(e) => write_atomic("cam.error", e.as_bytes()),
+            Ok((png, info)) => write_atomic(&paths::run_dir(), "cam.png", &png).and_then(|_| write_atomic(&paths::run_dir(), "cam.json", info.to_string().as_bytes())),
+            Err(e) => write_atomic(&paths::run_dir(), "cam.error", e.as_bytes()),
         };
         if let Err(e) = res {
-            eprintln!("prova della telecamera: {e}");
+            eprintln!("camera test: {e}");
         }
     });
 }
 
-pub fn cache_dir() -> PathBuf {
-    std::env::var_os("TAB3_CACHE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| ".".into())).join(".cache/tab3-gui"))
-}
-
-/// Scrive un file in modo che chi legge non lo trovi mai a metà.
-fn write_atomic(name: &str, data: &[u8]) -> std::io::Result<()> {
-    let dir = cache_dir();
-    std::fs::create_dir_all(&dir)?;
+/// Writes a file so that readers never find it half written.
+fn write_atomic(dir: &Path, name: &str, data: &[u8]) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!("{name}.tmp"));
     std::fs::write(&tmp, data)?;
     std::fs::rename(&tmp, dir.join(name))
 }
 
-/// File letto dal pannello web: connessione, schermo ed eventuale errore del layout.
+/// File read by the web panel: connection, screen and layout error if any.
 fn write_state_file(st: &State) {
     let pages: Vec<&str> = st.layout.iter().flat_map(|l| &l.pages).map(|p| p.name.as_str()).collect();
     let doc = serde_json::json!({
@@ -533,19 +527,19 @@ fn write_state_file(st: &State) {
         "topics": st.layout.as_ref().map_or(0, |l| l.topics().len()),
         "layout_error": st.layout_error,
     });
-    if let Err(e) = write_atomic("state.json", doc.to_string().as_bytes()) {
+    if let Err(e) = write_atomic(&paths::state_dir(), "state.json", doc.to_string().as_bytes()) {
         eprintln!("state.json: {e}");
     }
 }
 
-/// Immagine PNG dello schermo, chiesta dal pannello web con il file `shot.request`.
+/// PNG picture of the screen, asked by the web panel with the file `shot.request`.
 fn screenshot(ui: &AppWindow, renderer: &str) -> Result<Vec<u8>, String> {
-    // Slint 1.19.1: con il renderer software e lo schermo di traverso take_snapshot va in panic
+    // Slint 1.19.1: with the software renderer and the screen sideways take_snapshot panics
     if renderer == "CPU" && matches!(std::env::var("SLINT_KMS_ROTATION").as_deref(), Ok("90" | "270")) {
-        return Err("non disponibile con lo schermo ruotato di 90° o 270° e il renderer software".into());
+        return Err("not available with the screen rotated by 90° or 270° and the software renderer".into());
     }
     let veil = ui.get_screen_off();
-    ui.set_screen_off(false); // a schermo spento si vedrebbe solo il velo nero
+    ui.set_screen_off(false); // with the screen off only the black veil would be visible
     let shot = ui.window().take_snapshot();
     ui.set_screen_off(veil);
     let buf = shot.map_err(|e| e.to_string())?;
@@ -553,10 +547,10 @@ fn screenshot(ui: &AppWindow, renderer: &str) -> Result<Vec<u8>, String> {
     png_rgb(buf.width(), buf.height(), &rgb)
 }
 
-/// Sceglie backend, renderer e calibrazione del touch.
+/// Chooses backend, renderer and touch calibration.
 fn select_backend(cfg: &config::Config) {
     #[cfg(feature = "desktop")]
-    if let Ok(size) = std::env::var("TAB3_OFFSCREEN") {
+    if let Ok(size) = std::env::var("WALLY_OFFSCREEN") {
         offscreen::install(&size);
         return;
     }
@@ -568,18 +562,18 @@ fn select_backend(cfg: &config::Config) {
 #[cfg(feature = "kms")]
 fn select_kms(cfg: &config::Config) {
     if cfg.display.rotation != 0 {
-        // letto dal backend linuxkms alla creazione della finestra (nessun altro thread è attivo)
+        // read by the linuxkms backend when the window is created (no other thread is running)
         unsafe { std::env::set_var("SLINT_KMS_ROTATION", cfg.display.rotation.to_string()) };
     }
-    // Renderer: senza indicazioni Slint prova la GPU (FemtoVG su OpenGL ES 2.0, Mali-400/lima)
-    // e, se non riesce, passa da solo al software.
-    println!("renderer richiesto: {}", cfg.display.renderer);
+    // Renderer: without instructions Slint tries the GPU (FemtoVG on OpenGL ES 2.0, Mali-400/lima)
+    // and, if that fails, switches to software by itself.
+    println!("requested renderer: {}", cfg.display.renderer);
     let mut selector = slint::BackendSelector::new().backend_name("linuxkms".into());
     if cfg.display.renderer == "software" {
         selector = selector.renderer_name("software".into());
     }
-    // Slint ruota il disegno ma non il touch: si applica a libinput la matrice di calibrazione
-    // corrispondente, appena il touchscreen viene aggiunto.
+    // Slint rotates the drawing but not the touch: the matching calibration matrix is applied
+    // to libinput as soon as the touch screen is added.
     if let Some(matrix) = screen::touch_matrix(cfg.display.rotation) {
         selector = selector.with_libinput_event_hook(move |event| {
             if let input::Event::Device(input::event::DeviceEvent::Added(added)) = event {
@@ -587,25 +581,25 @@ fn select_kms(cfg: &config::Config) {
                 let mut dev = added.device();
                 if dev.config_calibration_has_matrix() {
                     let res = dev.config_calibration_set_matrix(matrix);
-                    println!("touch: calibrazione di «{}» per la rotazione → {:?}", dev.name(), res);
+                    println!("touch: calibration of «{}» for the rotation → {:?}", dev.name(), res);
                 }
             }
-            false // l'evento prosegue normalmente verso Slint
+            false // the event goes on to Slint as usual
         });
     }
     if let Err(e) = selector.select() {
-        eprintln!("selezione del backend: {e}");
+        eprintln!("backend selection: {e}");
     }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let cfg = config::Config::load().map_err(|e| format!("configurazione non leggibile: {e}"))?;
+    let cfg = config::Config::load().map_err(|e| format!("unreadable configuration: {e}"))?;
     select_backend(&cfg);
     let ui = AppWindow::new()?;
-    // Il "rendering notifier" esiste solo con i renderer OpenGL: se si può impostare, si usa la GPU.
-    // Serve anche a misurare i tempi: con il file `perf` nella cartella della cache, ogni 5 secondi
-    // si scrive nel log quante volte e in quanto tempo si è ridisegnato lo schermo.
-    let perf_file = cache_dir().join("perf");
+    // The "rendering notifier" exists only with the OpenGL renderers: if it can be set, the GPU is used.
+    // It also measures the times: with the file `perf` in the run folder (see `paths`), every 5 seconds
+    // the log gets how many times and how long the screen was redrawn.
+    let perf_file = paths::run_dir().join("perf");
     let (mut begin, mut since, mut n, mut busy) = (Instant::now(), Instant::now(), 0u32, Duration::ZERO);
     let notifier = move |s: slint::RenderingState, _: &slint::GraphicsAPI| match s {
         slint::RenderingState::BeforeRendering => begin = Instant::now(),
@@ -613,7 +607,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             (n, busy) = (n + 1, busy + begin.elapsed());
             if since.elapsed() >= Duration::from_secs(5) {
                 if perf_file.exists() {
-                    println!("disegno: {:.1} al secondo, {:.1} ms ciascuno", n as f32 / since.elapsed().as_secs_f32(), busy.as_secs_f32() * 1000.0 / n as f32);
+                    println!("drawing: {:.1} per second, {:.1} ms each", n as f32 / since.elapsed().as_secs_f32(), busy.as_secs_f32() * 1000.0 / n as f32);
                 }
                 (since, n, busy) = (Instant::now(), 0, Duration::ZERO);
             }
@@ -621,10 +615,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => {}
     };
     let renderer = if ui.window().set_rendering_notifier(notifier).is_ok() { "GPU" } else { "CPU" };
-    println!("renderer in uso: {renderer}");
+    println!("renderer in use: {renderer}");
 
-    // Schermo: spegnimento per inattività, riaccensione con tocco o tasto di accensione.
-    // Nelle prove sul PC non si toccano retroilluminazione e dispositivi di input.
+    // Screen: off after inactivity, back on with a touch or the power key.
+    // During tests on a PC backlight and input devices are not touched.
     let on_tablet = cfg!(feature = "kms");
     let backlight = if on_tablet { screen::Backlight::find() } else { screen::Backlight::none() };
     let (input_tx, input_rx) = mpsc::channel::<screen::Input>();
@@ -634,7 +628,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sensor = if on_tablet { light::Sensor::find() } else { light::Sensor::none() };
     let mut display = cfg.display.clone();
     let mut dimmer = light::Dimmer::default();
-    // luminosità giusta adesso: dal sensore, oppure quella fissa (anche se il sensore non risponde)
+    // right brightness now: from the sensor, or the fixed one (also if the sensor does not answer)
     let brightness_now = |sensor: &light::Sensor, dimmer: &mut light::Dimmer, d: &config::DisplayConfig| match sensor.read() {
         Some(raw) if d.auto_brightness => dimmer.jump(raw, d),
         _ => d.brightness,
@@ -643,9 +637,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     backlight.on(brightness_now(&sensor, &mut dimmer, &display));
     let mut last_activity = Instant::now();
 
-    // Messaggi MQTT (thread separato) → canale → elaborati nel thread dell'interfaccia
+    // MQTT messages (separate thread) → channel → handled in the interface thread
     let (tx, rx) = mpsc::channel::<mqtt::Msg>();
-    println!("MQTT: {}:{} come «{}»", cfg.mqtt.host, cfg.mqtt.port, cfg.mqtt.client_id);
+    println!("MQTT: {}:{} as «{}»", cfg.mqtt.host, cfg.mqtt.port, cfg.mqtt.client_id);
     let client = mqtt::Mqtt::start(&cfg.mqtt, move |m| {
         let _ = tx.send(m);
     });
@@ -670,8 +664,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         views: vec![],
         full: None,
         muted: false,
-        volumes: std::fs::read_to_string(cache_dir().join("volumes.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default(),
-        ages: ages::Ages::load(std::fs::read_to_string(cache_dir().join("ages.json")).ok()),
+        volumes: std::fs::read_to_string(paths::state_dir().join("volumes.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default(),
+        ages: ages::Ages::load(std::fs::read_to_string(paths::state_dir().join("ages.json")).ok()),
         screen_on: true,
         cams_dirty: false,
     }));
@@ -690,7 +684,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut st = state.borrow_mut();
             let silent = st.views.iter().any(|v| Some(&v.id) == st.full.as_ref() && volume_of(&st.volumes, v) == 0);
             if silent {
-                change_volume(&mut st, true); // a volume zero l'altoparlante lo riaccende
+                change_volume(&mut st, true); // at volume zero the speaker turns it back on
             } else {
                 (st.muted, st.cams_dirty) = (!st.muted, true);
             }
@@ -700,7 +694,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let state = state.clone();
         move |d| change_volume(&mut state.borrow_mut(), d > 0)
     });
-    // Immagini delle telecamere: questo timer gira solo quando ce n'è una in funzione
+    // Camera pictures: this timer runs only while one of them is running
     let frames = Rc::new(slint::Timer::default());
     frames.start(slint::TimerMode::Repeated, Duration::from_millis(30), {
         let (state, cams) = (state.clone(), cams.clone());
@@ -719,7 +713,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    // --- comandi dall'interfaccia -------------------------------------------------------
+    // --- commands from the interface -------------------------------------------------------
     ui.global::<Act>().on_run({
         let (state, client) = (state.clone(), client.clone());
         move |action, uid, arg| {
@@ -747,7 +741,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         st.dirty = true;
                     }
                 },
-                // l'audio si riaccende a ogni apertura: l'eventuale muto vale solo per quella volta
+                // audio comes back at every opening: muting lasts only for that time
                 "camera" => (st.full, st.muted, st.cams_dirty) = (Some(w.id.clone()), false, true),
                 "switch" if arg == "on" => send(&b.command_topic, or(&b.payload_on, "ON")),
                 "switch" => send(&b.command_topic, or(&b.payload_off, "OFF")),
@@ -760,13 +754,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if min > max || b.target_command_topic.is_empty() {
                         return;
                     }
-                    // Senza sapere la temperatura impostata non si manda nulla: si rischierebbe
-                    // un valore a caso.
+                    // Without knowing the set temperature nothing is sent: it could be a random
+                    // value.
                     let Some(current) = st.number(&b.target_state_topic) else { return };
                     let dir = if arg == "1" { 1.0 } else { -1.0 };
                     let payload = format!("{:.1}", (current + step * dir).clamp(min, max));
                     send(&b.target_command_topic, &payload);
-                    // aggiornamento ottimistico: il dispositivo confermerà sul topic di stato
+                    // optimistic update: the device will confirm on the state topic
                     st.values.insert(b.target_state_topic.clone(), payload);
                     st.dirty = true;
                 }
@@ -775,10 +769,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    // --- elaborazione dei messaggi e aggiornamento degli elementi (ogni 150 ms) ---------
-    let layout_path = config::path().with_file_name("layout.json");
-    let cameras_path = config::path().with_file_name("cameras.json");
-    // dal file di configurazione si rileggono solo audio e luminosità: il resto richiede il riavvio dell'app
+    // --- handling messages and updating the widgets (every 150 ms) -----------------------
+    let layout_path = paths::layout();
+    let cameras_path = paths::cameras();
+    // only audio and brightness are read again from the configuration file: the rest needs a restart of the app
     let config_path = config::path();
     let mut config_seen: Option<Option<(SystemTime, u64)>> = None;
     let mut cameras_seen: Option<Option<(SystemTime, u64)>> = None;
@@ -795,13 +789,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         while let Ok(msg) = rx.try_recv() {
             match msg {
                 mqtt::Msg::Connected => {
-                    println!("MQTT connesso");
+                    println!("MQTT connected");
                     (st.connected, st.dirty, state_changed) = (true, true, true);
                     ui.set_connected(true);
                 }
                 mqtt::Msg::Disconnected(err) => {
                     if st.connected {
-                        eprintln!("MQTT disconnesso: {err}");
+                        eprintln!("MQTT disconnected: {err}");
                         (st.connected, st.dirty, state_changed) = (false, true, true);
                         ui.set_connected(false);
                     }
@@ -814,7 +808,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
-        // --- schermo ---
+        // --- screen ---
         while let Ok(ev) = input_rx.try_recv() {
             last_activity = Instant::now();
             match ev {
@@ -829,8 +823,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        // Guardando una telecamera a schermo intero lo schermo resta acceso più a lungo; allo
-        // scadere del tempo si torna comunque alla scheda.
+        // While watching a camera in full screen the screen stays on longer; when the time is up
+        // the app goes back to the tab anyway.
         let idle = last_activity.elapsed();
         let awake = st.full.as_ref().and_then(|id| st.views.iter().find(|v| v.id == *id)).map(|v| v.bind.awake.unwrap_or(layout::CAMERA_AWAKE).max(screen_off_after));
         if awake.is_some_and(|s| s > 0 && idle > Duration::from_secs(s as u64)) {
@@ -850,7 +844,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
-        // --- una volta al secondo: layout nuovo? richiesta di screenshot? ---
+        // --- once per second: new layout? screenshot request? ---
         if last_slow.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
             last_slow = Some(Instant::now());
             let seen = std::fs::metadata(&layout_path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
@@ -861,14 +855,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Ok(text) => match Layout::parse(&text) {
                         Ok(l) => {
                             let topics = l.topics();
-                            println!("layout: {} schede, {} topic", l.pages.len(), topics.len());
+                            println!("layout: {} tabs, {} topics", l.pages.len(), topics.len());
                             st.values.retain(|t, _| topics.contains(t));
                             client.set_topics(topics);
                             st.layout = Some(l);
                             st.refresh_ages();
                             st.layout_error.clear();
                         }
-                        // con un layout sbagliato si tiene quello precedente
+                        // with a wrong layout the previous one is kept
                         Err(e) => {
                             eprintln!("{e}");
                             st.layout_error = e;
@@ -888,9 +882,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 config_seen = Some(seen);
                 match config::Config::load() {
                     Ok(c) => {
-                        println!("guadagno audio: {} dB", c.audio.gain_db);
+                        println!("audio gain: {} dB", c.audio.gain_db);
                         audio::set_gain_db(c.audio.gain_db);
-                        // si riscrive comunque: dal pannello può essere rimasta un'anteprima
+                        // written again anyway: a preview may have been left by the panel
                         display = c.display;
                         if st.screen_on {
                             backlight.on(brightness_now(&sensor, &mut dimmer, &display));
@@ -905,28 +899,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 match std::fs::read_to_string(&cameras_path).map_err(|e| e.to_string()).and_then(|t| Cameras::parse(&t)) {
                     Ok(c) => st.cameras = c,
                     Err(_) if seen.is_none() => st.cameras = Cameras::default(),
-                    Err(e) => eprintln!("{e}"), // si tiene l'elenco precedente
+                    Err(e) => eprintln!("{e}"), // the previous list is kept
                 }
                 st.rebuild = true;
             }
-            // i tempi mostrati scorrono da soli; si ridisegna solo chi cambia testo
+            // the times shown move by themselves; only those whose text changes are redrawn
             if st.shown.iter().any(|(w, _)| w.age) {
                 st.dirty = true;
             }
-            if let Some(text) = st.ages.to_save() && let Err(e) = write_atomic("ages.json", text.as_bytes()) {
+            if let Some(text) = st.ages.to_save() && let Err(e) = write_atomic(&paths::state_dir(), "ages.json", text.as_bytes()) {
                 eprintln!("ages.json: {e}");
             }
-            let request = cache_dir().join("cam.request");
+            let request = paths::run_dir().join("cam.request");
             if let Ok(text) = std::fs::read_to_string(&request) {
                 let _ = std::fs::remove_file(&request);
                 camera_test(text);
             }
-            let request = cache_dir().join("shot.request");
+            let request = paths::run_dir().join("shot.request");
             if request.exists() {
                 let _ = std::fs::remove_file(&request);
                 let res = match screenshot(&ui, renderer) {
-                    Ok(png) => write_atomic("shot.png", &png),
-                    Err(e) => write_atomic("shot.error", e.as_bytes()),
+                    Ok(png) => write_atomic(&paths::run_dir(), "shot.png", &png),
+                    Err(e) => write_atomic(&paths::run_dir(), "shot.error", e.as_bytes()),
                 };
                 if let Err(e) = res {
                     eprintln!("screenshot: {e}");
@@ -934,12 +928,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
-        // --- dimensioni dello schermo e tema ---
+        // --- screen size and theme ---
         let phys = ui.window().size();
         let scale = ui.window().scale_factor().max(0.1);
         let size = (phys.width as f32 / scale, phys.height as f32 / scale);
         if size.0 < 100.0 || size.1 < 100.0 {
-            return; // finestra non ancora pronta
+            return; // window not ready yet
         }
         if size != st.size {
             st.size = size;
@@ -970,14 +964,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 tabs = l.pages.iter().map(|p| Tab { name: p.name.as_str().into(), icon: icons.get(or(&p.icon, "layers")) }).collect();
                 if let Some(p) = l.pages.get(st.page) {
                     shown = p.widgets.iter().filter_map(|w| Some((w.clone(), base_tile(w, &l, size, &icons)?))).collect();
-                    shown.sort_by_key(|(w, _)| w.kind != "panel"); // i riquadri stanno sotto
+                    shown.sort_by_key(|(w, _)| w.kind != "panel"); // frames stay below
                 }
             }
             let empty = tabs.is_empty();
-            ui.set_panel_title(or(&title, "CASA").into());
+            ui.set_panel_title(or(&title, "HOME").into());
             ui.set_message(match (&st.layout_error, empty) {
-                (e, true) if !e.is_empty() => format!("Layout non valido.\n{e}").into(),
-                (_, true) => "Nessuna schermata configurata.\nApri il pannello web del tablet, pagina «Composer».".into(),
+                (e, true) if !e.is_empty() => format!("Invalid layout.\n{e}").into(),
+                (_, true) => "No screen configured.\nOpen the web panel of the tablet, «Composer» page.".into(),
                 _ => "".into(),
             });
             ui.set_tabs(ModelRc::new(VecModel::from(tabs)));
@@ -1001,7 +995,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    // --- orologio e batteria ---------------------------------------------------------------
+    // --- clock and battery ---------------------------------------------------------------
     let weak = ui.as_weak();
     let broker = (cfg.mqtt.host.clone(), cfg.mqtt.port);
     let tick = move || {
@@ -1022,22 +1016,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Spegnimento e riavvio del tablet (regola sudo in /etc/sudoers.d/tab3-gui).
+/// Turns the tablet off and restarts it (sudo rule in /etc/sudoers.d/wally, see deploy/setup.sh).
 fn system_action(action: &str) {
-    println!("azione di sistema: {action}");
+    println!("system action: {action}");
     if !cfg!(feature = "kms") {
-        return; // prove sul PC: non si spegne il computer!
+        return; // tests on a PC: do not turn the computer off!
     }
     let cmd = format!("/usr/sbin/{action}");
     if let Err(e) = std::process::Command::new("sudo").args(["-n", &cmd]).spawn() {
-        eprintln!("impossibile eseguire {cmd}: {e}");
+        eprintln!("cannot run {cmd}: {e}");
     }
 }
 
-/// Indirizzo IP del tablet sulla rete da cui raggiunge il broker. «Collegare» un socket UDP non
-/// invia nulla: il sistema sceglie solo l'interfaccia, di cui si legge l'indirizzo.
-/// Se il broker è indicato con un nome si usa un indirizzo fittizio (rete predefinita): risolvere
-/// il nome potrebbe bloccare l'interfaccia.
+/// IP address of the tablet on the network it reaches the broker from. «Connecting» a UDP socket
+/// sends nothing: the system only chooses the interface, whose address is read.
+/// If the broker is given by name a dummy address is used (default network): resolving the
+/// name could block the interface.
 fn local_ip(broker: &(String, u16)) -> Option<String> {
     let target: std::net::Ipv4Addr = broker.0.parse().ok().filter(|ip: &std::net::Ipv4Addr| !ip.is_loopback()).unwrap_or([192, 0, 2, 1].into());
     let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
@@ -1046,23 +1040,23 @@ fn local_ip(broker: &(String, u16)) -> Option<String> {
     (!ip.is_unspecified()).then(|| ip.to_string())
 }
 
-/// Ora e data locali (busybox `date` rispetta /etc/localtime).
+/// Local time and date (busybox `date` follows /etc/localtime).
 fn local_now() -> (String, String) {
     let out = std::process::Command::new("date").arg("+%H:%M %u %d %m").output().ok();
     let text = out.and_then(|o| String::from_utf8(o.stdout).ok()).unwrap_or_default();
     let f: Vec<&str> = text.split_whitespace().collect();
     let [clock, day, date, month] = f[..] else { return ("--:--".into(), String::new()) };
     let pick = |names: &[&'static str], n: &str| n.parse::<usize>().ok().and_then(|i| names.get(i.wrapping_sub(1)).copied()).unwrap_or("");
-    let day = pick(&["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"], day);
+    let day = pick(&["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"], day);
     let month = pick(
-        &["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"],
+        &["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
         month,
     );
     (clock.to_string(), format!("{day} {} {month}", date.trim_start_matches('0')))
 }
 
-/// Percentuale della batteria e stato di carica da /sys/class/power_supply
-/// (sul SM-T310: `max170xx_battery`). Restituisce -1 se non c'è una batteria.
+/// Battery percentage and charging state from /sys/class/power_supply
+/// (on the SM-T310: `max170xx_battery`). Returns -1 if there is no battery.
 fn battery() -> (i32, bool) {
     let Ok(dir) = std::fs::read_dir("/sys/class/power_supply") else { return (-1, false) };
     for d in dir.flatten() {
@@ -1088,7 +1082,7 @@ mod tests {
         let mut v = View { id: "a".into(), bind: Bind { volume: Some(60), ..Default::default() }, camera: None, running: None, last: None };
         let chosen = Volumes::from([("a".to_string(), (60, 30))]);
         assert_eq!(volume_of(&chosen, &v), 30);
-        v.bind.volume = Some(90); // cambiato nel composer
+        v.bind.volume = Some(90); // changed in the composer
         assert_eq!(volume_of(&chosen, &v), 90);
     }
 }

@@ -1,22 +1,28 @@
-//! Aggiornamento del "firmware" (= app grafica + server web).
+//! Update of the "firmware" (= display app + web panel).
 //!
-//! Struttura sul tablet:
-//!   /opt/tab3/releases/<versione>/{tab3-gui, tab3-web, manifest.json}
-//!   /opt/tab3/current  → releases/<versione in uso>   (usato dai servizi)
-//!   /opt/tab3/previous → numero della versione precedente (per tornare indietro)
+//! Layout on the tablet (see `paths`):
+//!   /opt/wally/releases/<version>/{wally-gui, wally-web, setup.sh, ..., manifest.json}
+//!   /opt/wally/current  → releases/<version in use>   (used by the services)
+//!   /opt/wally/previous → number of the previous version (to go back)
 //!
-//! Pacchetto (.tar.gz) con `manifest.json`:
-//!   {"version": "0.2.1", "files": {"tab3-gui": "<sha256>", "tab3-web": "<sha256>"}}
+//! Package (.tar.gz) with `manifest.json`:
+//!   {"version": "0.6.0", "files": {"wally-gui": "<sha256>", "wally-web": "<sha256>", ...}}
 //!
-//! Server degli aggiornamenti (URL base, es. http://xxx.xxx.xxx.xxx:8090/tab3):
-//!   <base>/manifest.json → {"version": "0.2.1", "bundle": "tab3-0.2.1.tar.gz", "sha256": "<sha256 del pacchetto>"}
+//! Update server (base URL, e.g. http://xxx.xxx.xxx.xxx:8090/wally):
+//!   <base>/manifest.json → {"version": "0.6.0", "bundle": "wally-0.6.0.tar.gz", "sha256": "<sha256 of the package>"}
 //!   <base>/<bundle>
 //!
-//! L'attivazione è fatta da uno script separato (sopravvive al riavvio del server): cambia il
-//! collegamento `current`, riavvia i servizi e, se la nuova versione non risponde entro 30 s,
-//! torna alla precedente.
+//! Activation is done by a separate script (it survives the restart of the server): it changes
+//! the `current` link, restarts the services and, if the new version does not answer within
+//! 30 s, goes back to the previous one.
+//!
+//! Transition from "tab3" (before 0.6.0): the packages also contain `tab3-gui` and `tab3-web`,
+//! copies of the new programs, because the old web panels require them. Once such a package is
+//! active, `migrate_later` moves the tablet to the new paths and names with `setup.sh --migrate`.
 
+use crate::paths;
 use crate::settings::{self, Settings};
+use crate::tr;
 use crate::util::{self, ok, ApiError, ApiResult};
 use axum::extract::Multipart;
 use axum::Json;
@@ -26,9 +32,9 @@ use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::sync::Mutex;
 
-const BASE: &str = "/opt/tab3";
-const REQUIRED: [&str; 2] = ["tab3-gui", "tab3-web"];
 pub const DEFAULT_PORT: u16 = 8090;
+/// Paths tried on the server when only its IP is given: the second one is the old name.
+const SERVER_PATHS: [&str; 2] = ["wally", "tab3"];
 
 #[derive(Default)]
 struct UpdState {
@@ -39,6 +45,21 @@ struct UpdState {
 }
 
 static STATE: Mutex<UpdState> = Mutex::new(UpdState { last_check: None, available: None, last_error: None, busy: false });
+
+fn base() -> &'static str {
+    paths::opt()
+}
+
+/// Programs that every package must contain (the names are also those of the services).
+fn required() -> [&'static str; 2] {
+    [paths::gui_service(), paths::web_service()]
+}
+
+/// Files of the package that are not needed here: the copies with the old names are only for
+/// the tablets that have not been moved to the new names yet.
+fn skipped(name: &str) -> bool {
+    !paths::legacy() && (name == paths::old::GUI_SERVICE || name == paths::old::WEB_SERVICE)
+}
 
 fn sha256_hex(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
@@ -52,36 +73,40 @@ fn now() -> String {
         .unwrap_or_default()
 }
 
-fn log(msg: &str) {
+pub fn log(msg: &str) {
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/var/log/tab3-update.log") {
+    let path = paths::log("update");
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(f, "{} {msg}", now());
     }
-    println!("aggiornamento: {msg}");
+    println!("update: {msg}");
 }
 
-/// Versione in uso: nome della cartella puntata da /opt/tab3/current.
+/// Version in use: name of the folder pointed to by <opt>/current.
 pub fn current_version() -> String {
-    std::fs::read_link(format!("{BASE}/current"))
+    std::fs::read_link(format!("{}/current", base()))
         .ok()
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| format!("{} (sviluppo)", env!("CARGO_PKG_VERSION")))
+        .unwrap_or_else(|| format!("{} (development)", env!("CARGO_PKG_VERSION")))
 }
 
 fn previous_version() -> Option<String> {
-    let v = util::read(&format!("{BASE}/previous"));
-    (!v.is_empty() && std::path::Path::new(&format!("{BASE}/releases/{v}")).is_dir()).then_some(v)
+    let v = util::read(&format!("{}/previous", base()));
+    (!v.is_empty() && std::path::Path::new(&format!("{}/releases/{v}", base())).is_dir()).then_some(v)
 }
 
 fn releases() -> Vec<String> {
-    let mut v: Vec<String> = std::fs::read_dir(format!("{BASE}/releases"))
+    let mut v: Vec<String> = std::fs::read_dir(format!("{}/releases", base()))
         .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect())
         .unwrap_or_default();
     v.sort_by(|a, b| version_key(a).cmp(&version_key(b)));
     v
 }
 
-/// Confronto numerico delle versioni ("0.10.0" > "0.9.3").
+/// Numeric comparison of versions ("0.10.0" > "0.9.3").
 fn version_key(v: &str) -> Vec<u64> {
     v.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect()
 }
@@ -90,18 +115,23 @@ fn valid_version(v: &str) -> bool {
     !v.is_empty() && v.len() <= 32 && v.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)) && !v.starts_with('.')
 }
 
-/// URL base del server: un IP/nome diventa http://<ip>:8090/tab3
-pub fn server_base(s: &str) -> Option<String> {
+/// Base URLs to try: an IP/name becomes http://<ip>:8090/wally, then http://<ip>:8090/tab3.
+fn server_bases(s: &str) -> Vec<String> {
     let s = s.trim().trim_end_matches('/');
     if s.is_empty() {
-        None
+        vec![]
     } else if s.contains("://") {
-        Some(s.to_string())
+        vec![s.to_string()]
     } else if s.contains(':') || s.contains('/') {
-        Some(format!("http://{s}"))
+        vec![format!("http://{s}")]
     } else {
-        Some(format!("http://{s}:{DEFAULT_PORT}/tab3"))
+        SERVER_PATHS.iter().map(|p| format!("http://{s}:{DEFAULT_PORT}/{p}")).collect()
     }
+}
+
+/// Base URL shown in the panel.
+pub fn server_base(s: &str) -> Option<String> {
+    server_bases(s).into_iter().next()
 }
 
 // ------------------------------------------------------------------ API
@@ -138,26 +168,42 @@ fn fetch(url: &str, limit: u64) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
-/// Legge il manifest remoto; restituisce `Some(manifest)` se c'è una versione più nuova.
-fn check_blocking() -> Result<Option<Value>, String> {
+/// Reads the remote manifest; returns the base URL that answered and, if there is a newer
+/// version, its manifest.
+fn check_blocking() -> Result<(String, Option<Value>), String> {
     let s = settings::load();
-    let base = server_base(&s.update_server).ok_or("indirizzo del server non impostato")?;
-    let data = fetch(&format!("{base}/manifest.json"), 64 * 1024)?;
-    let m: Value = serde_json::from_slice(&data).map_err(|e| format!("manifest non valido: {e}"))?;
-    let ver = m["version"].as_str().ok_or("manifest senza 'version'")?;
-    if !valid_version(ver) || m["bundle"].as_str().is_none() || m["sha256"].as_str().is_none() {
-        return Err("manifest incompleto (servono version, bundle, sha256)".into());
+    let bases = server_bases(&s.update_server);
+    if bases.is_empty() {
+        return Err(tr!("server address not set", "indirizzo del server non impostato"));
     }
-    let newer = version_key(ver) > version_key(&current_version());
-    Ok(newer.then_some(m))
+    let mut error = String::new();
+    for base in bases {
+        let data = match fetch(&format!("{base}/manifest.json"), 64 * 1024) {
+            Ok(d) => d,
+            Err(e) => {
+                if error.is_empty() {
+                    error = e;
+                }
+                continue;
+            }
+        };
+        let m: Value = serde_json::from_slice(&data).map_err(|e| tr!("invalid manifest: {e}", "manifest non valido: {e}"))?;
+        let ver = m["version"].as_str().ok_or_else(|| tr!("manifest without 'version'", "manifest senza 'version'"))?;
+        if !valid_version(ver) || m["bundle"].as_str().is_none() || m["sha256"].as_str().is_none() {
+            return Err(tr!("incomplete manifest (version, bundle and sha256 are needed)", "manifest incompleto (servono version, bundle, sha256)"));
+        }
+        let newer = version_key(ver) > version_key(&current_version());
+        return Ok((base, newer.then_some(m)));
+    }
+    Err(error)
 }
 
 pub async fn check() -> ApiResult {
-    let res = tokio::task::spawn_blocking(check_blocking).await.map_err(|e| ApiError::internal(e.to_string()))?;
+    let res = util::blocking(check_blocking).await.map_err(|e| ApiError::internal(e.to_string()))?;
     let mut st = STATE.lock().unwrap();
     st.last_check = Some(now());
     match res {
-        Ok(avail) => {
+        Ok((_, avail)) => {
             st.available = avail.clone();
             st.last_error = None;
             Ok(Json(json!({ "ok": true, "available": avail })))
@@ -169,19 +215,19 @@ pub async fn check() -> ApiResult {
     }
 }
 
-/// Scarica dal server e installa la versione disponibile.
+/// Downloads the available version from the server and installs it.
 fn install_remote_blocking() -> Result<String, String> {
-    let m = check_blocking()?.ok_or("nessuna versione più recente sul server")?;
-    let base = server_base(&settings::load().update_server).ok_or("server non impostato")?;
+    let (base, m) = check_blocking()?;
+    let m = m.ok_or_else(|| tr!("no newer version on the server", "nessuna versione più recente sul server"))?;
     let bundle = m["bundle"].as_str().unwrap();
     if bundle.contains('/') || bundle.contains("..") {
-        return Err("nome del pacchetto non valido".into());
+        return Err(tr!("invalid package name", "nome del pacchetto non valido"));
     }
     log(&format!("download {base}/{bundle}"));
     let data = fetch(&format!("{base}/{bundle}"), 128 * 1024 * 1024)?;
     let hash = sha256_hex(&data);
     if !hash.eq_ignore_ascii_case(m["sha256"].as_str().unwrap()) {
-        return Err(format!("SHA-256 del pacchetto errato ({hash})"));
+        return Err(tr!("wrong SHA-256 of the package ({hash})", "SHA-256 del pacchetto errato ({hash})"));
     }
     install_bundle(&data)
 }
@@ -189,7 +235,7 @@ fn install_remote_blocking() -> Result<String, String> {
 fn set_busy(b: bool) -> Result<(), ApiError> {
     let mut st = STATE.lock().unwrap();
     if b && st.busy {
-        return Err(ApiError::bad("un aggiornamento è già in corso"));
+        return Err(ApiError::bad(tr!("an update is already running", "un aggiornamento è già in corso")));
     }
     st.busy = b;
     Ok(())
@@ -197,12 +243,12 @@ fn set_busy(b: bool) -> Result<(), ApiError> {
 
 pub async fn install_remote() -> ApiResult {
     set_busy(true)?;
-    let res = tokio::task::spawn_blocking(install_remote_blocking).await.map_err(|e| ApiError::internal(e.to_string()));
+    let res = util::blocking(install_remote_blocking).await.map_err(|e| ApiError::internal(e.to_string()));
     set_busy(false)?;
     match res? {
         Ok(v) => Ok(Json(json!({ "ok": true, "version": v }))),
         Err(e) => {
-            log(&format!("errore: {e}"));
+            log(&format!("error: {e}"));
             STATE.lock().unwrap().last_error = Some(e.clone());
             Err(ApiError::internal(e))
         }
@@ -216,14 +262,14 @@ pub async fn upload(mut mp: Multipart) -> ApiResult {
             data = Some(field.bytes().await.map_err(|e| ApiError::bad(e.to_string()))?);
         }
     }
-    let data = data.ok_or_else(|| ApiError::bad("nessun file ricevuto"))?;
+    let data = data.ok_or_else(|| ApiError::bad(tr!("no file received", "nessun file ricevuto")))?;
     set_busy(true)?;
-    let res = tokio::task::spawn_blocking(move || install_bundle(&data)).await.map_err(|e| ApiError::internal(e.to_string()));
+    let res = util::blocking(move || install_bundle(&data)).await.map_err(|e| ApiError::internal(e.to_string()));
     set_busy(false)?;
     match res? {
         Ok(v) => Ok(Json(json!({ "ok": true, "version": v }))),
         Err(e) => {
-            log(&format!("errore pacchetto caricato: {e}"));
+            log(&format!("error in the uploaded package: {e}"));
             Err(ApiError::bad(e))
         }
     }
@@ -234,124 +280,136 @@ pub struct ActivateReq {
     version: String,
 }
 
-/// Torna alla versione precedente (o a una versione installata a scelta).
+/// Goes back to the previous version (or to an installed version of choice).
 pub async fn rollback(body: Option<Json<ActivateReq>>) -> ApiResult {
     let target = match body {
         Some(Json(r)) => r.version,
-        None => previous_version().ok_or_else(|| ApiError::bad("nessuna versione precedente"))?,
+        None => previous_version().ok_or_else(|| ApiError::bad(tr!("no previous version", "nessuna versione precedente")))?,
     };
-    if !valid_version(&target) || !std::path::Path::new(&format!("{BASE}/releases/{target}")).is_dir() {
-        return Err(ApiError::bad("versione non installata"));
+    // a version without the programs with the current names cannot run here
+    if !valid_version(&target) || !std::path::Path::new(&format!("{}/releases/{target}/{}", base(), paths::gui_service())).is_file() {
+        return Err(ApiError::bad(tr!("version not installed", "versione non installata")));
     }
     if target == current_version() {
-        return Err(ApiError::bad("è già la versione in uso"));
+        return Err(ApiError::bad(tr!("it is already the version in use", "è già la versione in uso")));
     }
-    log(&format!("ritorno manuale alla versione {target}"));
+    log(&format!("manual return to version {target}"));
     activate(&target).map_err(ApiError::internal)?;
     ok()
 }
 
-// ------------------------------------------------------------------ installazione
+// ------------------------------------------------------------------ installation
 
-/// Estrae e verifica il pacchetto, poi attiva la nuova versione. Restituisce la versione.
+/// Extracts and checks the package, then activates the new version. Returns the version.
 fn install_bundle(data: &[u8]) -> Result<String, String> {
     use std::os::unix::fs::PermissionsExt;
-    let incoming = format!("{BASE}/releases/.incoming");
+    let base = base();
+    let incoming = format!("{base}/releases/.incoming");
     let _ = std::fs::remove_dir_all(&incoming);
     std::fs::create_dir_all(&incoming).map_err(|e| e.to_string())?;
 
+    let invalid = |e: std::io::Error| tr!("invalid package: {e}", "pacchetto non valido: {e}");
     let gz = flate2::read::GzDecoder::new(data);
     let mut archive = tar::Archive::new(gz);
-    for entry in archive.entries().map_err(|e| format!("pacchetto non valido: {e}"))? {
-        let mut entry = entry.map_err(|e| format!("pacchetto non valido: {e}"))?;
+    for entry in archive.entries().map_err(invalid)? {
+        let mut entry = entry.map_err(invalid)?;
         let path = entry.path().map_err(|e| e.to_string())?.into_owned();
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        // solo file in radice, niente percorsi
-        if !entry.header().entry_type().is_file() || name.is_empty() || name.starts_with('.') {
+        // only files in the root, no paths
+        if !entry.header().entry_type().is_file() || name.is_empty() || name.starts_with('.') || skipped(&name) {
             continue;
         }
         entry.unpack(format!("{incoming}/{name}")).map_err(|e| e.to_string())?;
     }
 
-    let manifest: Value = serde_json::from_str(&std::fs::read_to_string(format!("{incoming}/manifest.json")).map_err(|_| "manca manifest.json nel pacchetto")?)
-        .map_err(|e| format!("manifest.json non valido: {e}"))?;
-    let version = manifest["version"].as_str().ok_or("manifest senza 'version'")?.to_string();
+    let manifest: Value = serde_json::from_str(&std::fs::read_to_string(format!("{incoming}/manifest.json")).map_err(|_| tr!("manifest.json is missing from the package", "manca manifest.json nel pacchetto"))?)
+        .map_err(|e| tr!("invalid manifest.json: {e}", "manifest.json non valido: {e}"))?;
+    let version = manifest["version"].as_str().ok_or_else(|| tr!("manifest without 'version'", "manifest senza 'version'"))?.to_string();
     if !valid_version(&version) {
-        return Err("numero di versione non valido".into());
+        return Err(tr!("invalid version number", "numero di versione non valido"));
     }
-    let files = manifest["files"].as_object().ok_or("manifest senza 'files'")?;
-    for req in REQUIRED {
+    let files = manifest["files"].as_object().ok_or_else(|| tr!("manifest without 'files'", "manifest senza 'files'"))?;
+    for req in required() {
         if !files.contains_key(req) {
-            return Err(format!("nel pacchetto manca {req}"));
+            return Err(tr!("{req} is missing from the package", "nel pacchetto manca {req}"));
         }
     }
-    for (name, hash) in files {
+    for (name, hash) in files.iter().filter(|(n, _)| !skipped(n)) {
         let path = format!("{incoming}/{name}");
-        let content = std::fs::read(&path).map_err(|_| format!("file {name} mancante"))?;
+        let content = std::fs::read(&path).map_err(|_| tr!("file {name} missing", "file {name} mancante"))?;
         let h = sha256_hex(&content);
         if !hash.as_str().is_some_and(|x| x.eq_ignore_ascii_case(&h)) {
-            return Err(format!("SHA-256 di {name} non corrisponde"));
+            return Err(tr!("SHA-256 of {name} does not match", "SHA-256 di {name} non corrisponde"));
         }
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
     }
     if version == current_version() {
         let _ = std::fs::remove_dir_all(&incoming);
-        return Err(format!("la versione {version} è già in uso"));
+        return Err(tr!("version {version} is already in use", "la versione {version} è già in uso"));
     }
 
-    let dest = format!("{BASE}/releases/{version}");
+    let dest = format!("{base}/releases/{version}");
     let _ = std::fs::remove_dir_all(&dest);
     std::fs::rename(&incoming, &dest).map_err(|e| e.to_string())?;
-    log(&format!("installata la versione {version}"));
+    log(&format!("installed version {version}"));
     activate(&version)?;
     Ok(version)
 }
 
 const APPLY_SCRIPT: &str = r#"#!/bin/sh
-# Attivazione di una versione di tab3 (scritto da tab3-web). Argomenti: NUOVA PRECEDENTE PORTA
-NEW="$1"; PREV="$2"; PORT="$3"; B=/opt/tab3
-log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> /var/log/tab3-update.log; }
-switch() { ln -sfn "releases/$1" "$B/current"; }
-restart() { rc-service tab3-gui restart >/dev/null 2>&1; rc-service tab3-web restart >/dev/null 2>&1; }
+# Activation of a Wally version (written by the web panel).
+# Arguments: NEW PREVIOUS PORT BASE GUI-SERVICE WEB-SERVICE LOG REFRESH
+NEW="$1"; PREV="$2"; PORT="$3"; B="$4"; GUI="$5"; WEB="$6"; LOG="$7"; REFRESH="$8"
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"; }
+switch() {
+    ln -sfn "releases/$1" "$B/current"
+    # services, udev rule and sudo rule of that version
+    [ "$REFRESH" = 1 ] && [ -f "$B/current/setup.sh" ] && sh "$B/current/setup.sh" --refresh >> "$LOG" 2>&1
+}
+restart() { rc-service "$GUI" restart >/dev/null 2>&1; rc-service "$WEB" restart >/dev/null 2>&1; }
 
 sleep 1
-ip link set lo up 2>/dev/null   # il controllo usa 127.0.0.1
-log "attivazione $NEW (precedente: ${PREV:-nessuna})"
+ip link set lo up 2>/dev/null   # the check uses 127.0.0.1
+log "activating $NEW (previous: ${PREV:-none})"
 switch "$NEW"
 restart
 sleep 20
 ok=1
-wget -q -T 5 -O - "http://127.0.0.1:$PORT/api/version" 2>/dev/null | grep -q "\"$NEW\"" || { ok=0; log "il server web non risponde con la versione $NEW"; }
-p1=$(pidof tab3-gui); sleep 10; p2=$(pidof tab3-gui)
-if [ -z "$p1" ] || [ "$p1" != "$p2" ]; then ok=0; log "l'app grafica non resta avviata"; fi
+wget -q -T 5 -O - "http://127.0.0.1:$PORT/api/version" 2>/dev/null | grep -q "\"$NEW\"" || { ok=0; log "the web panel does not answer with version $NEW"; }
+p1=$(pidof "$GUI"); sleep 10; p2=$(pidof "$GUI")
+if [ -z "$p1" ] || [ "$p1" != "$p2" ]; then ok=0; log "the display app does not keep running"; fi
 
 if [ "$ok" = 1 ]; then
     [ -n "$PREV" ] && echo "$PREV" > "$B/previous"
-    # tiene solo la versione attuale e la precedente
+    # keeps only the current and the previous version
     for d in "$B"/releases/*; do
         v=$(basename "$d"); [ "$v" = "$NEW" ] || [ "$v" = "$PREV" ] || rm -rf "$d"
     done
-    log "versione $NEW attiva"
+    log "version $NEW active"
 elif [ -n "$PREV" ] && [ -d "$B/releases/$PREV" ]; then
-    log "ritorno automatico alla versione $PREV"
+    log "automatic return to version $PREV"
     switch "$PREV"
     restart
 else
-    log "nessuna versione precedente a cui tornare"
+    log "no previous version to go back to"
 fi
 "#;
 
-/// Avvia lo script di attivazione in una sessione separata.
+/// Starts the activation script in a separate session.
 fn activate(version: &str) -> Result<(), String> {
-    let prev = std::fs::read_link(format!("{BASE}/current"))
+    let base = base();
+    let prev = std::fs::read_link(format!("{base}/current"))
         .ok()
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         .unwrap_or_default();
-    let script = "/run/tab3-apply.sh";
+    // in /run (only root can write there), not in /run/wally, which the app user can change
+    let script = if paths::legacy() { "/run/tab3-apply.sh" } else { "/run/wally-apply.sh" };
     std::fs::write(script, APPLY_SCRIPT).map_err(|e| e.to_string())?;
     let port = settings::load().port.to_string();
+    let log = paths::log("update").to_string_lossy().into_owned();
+    let refresh = if paths::legacy() { "0" } else { "1" };
     std::process::Command::new("setsid")
-        .args(["sh", script, version, &prev, &port])
+        .args(["sh", script, version, &prev, &port, base, paths::gui_service(), paths::web_service(), &log, refresh])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -360,7 +418,7 @@ fn activate(version: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Controllo automatico periodico.
+/// Periodic automatic check.
 pub async fn auto_loop() {
     tokio::time::sleep(std::time::Duration::from_secs(120)).await;
     loop {
@@ -369,11 +427,11 @@ pub async fn auto_loop() {
             let busy = STATE.lock().unwrap().busy;
             if !busy {
                 match tokio::task::spawn_blocking(check_blocking).await {
-                    Ok(Ok(Some(m))) => {
-                        log(&format!("trovata la versione {} sul server", m["version"]));
+                    Ok(Ok((_, Some(m)))) => {
+                        log(&format!("found version {} on the server", m["version"]));
                         let _ = install_remote().await;
                     }
-                    Ok(Ok(None)) => {
+                    Ok(Ok((_, None))) => {
                         let mut st = STATE.lock().unwrap();
                         st.last_check = Some(now());
                         st.available = None;
@@ -389,5 +447,55 @@ pub async fn auto_loop() {
             }
         }
         tokio::time::sleep(std::time::Duration::from_secs(s.check_hours.max(1) as u64 * 3600)).await;
+    }
+}
+
+// ------------------------------------------------------------------ move from "tab3"
+
+/// On a "tab3" installation that is running this version, moves the tablet to the new paths,
+/// names and user (see `paths` and deploy/setup.sh). Does nothing on the other installations.
+pub async fn migrate_later() {
+    if !paths::legacy() {
+        return;
+    }
+    let release = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let Some(release) = release.filter(|d| d.join("setup.sh").is_file() && d.join(paths::GUI_SERVICE).is_file()) else {
+        log("tab3 installation without setup.sh: it is not moved to the new paths");
+        return;
+    };
+    let failed = format!("{}/migration-failed", paths::old::ETC);
+    if std::path::Path::new(&failed).exists() {
+        log(&format!("move to /var/lib/wally skipped: it already failed once (delete {failed} to try again)"));
+        return;
+    }
+    // the activation script of the old version checks this one for about 35 s: wait for it
+    tokio::time::sleep(std::time::Duration::from_secs(90)).await;
+    let version = release.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if current_version() != version {
+        return; // the old version came back
+    }
+    log(&format!("moving the tablet to the new paths and names (version {version})"));
+    let setup = release.join("setup.sh");
+    let res = std::process::Command::new("setsid")
+        .args(["sh", &setup.to_string_lossy(), "--migrate"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    if let Err(e) = res {
+        log(&format!("setup.sh: {e}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_addresses() {
+        assert_eq!(server_bases("xxx.xxx.xxx.xxx"), ["http://xxx.xxx.xxx.xxx:8090/wally", "http://xxx.xxx.xxx.xxx:8090/tab3"]);
+        assert_eq!(server_bases("xxx.xxx.xxx.xxx:9000/fw/"), ["http://xxx.xxx.xxx.xxx:9000/fw"]);
+        assert_eq!(server_bases("https://x/y"), ["https://x/y"]);
+        assert!(server_bases(" ").is_empty());
     }
 }

@@ -1,11 +1,11 @@
 #!/bin/sh
-# Compila tab3-gui e tab3-web per i tablet (armv7, musl) e crea il pacchetto di aggiornamento
-# in dist/ (tab3-<versione>.tar.gz + manifest.json).
+# Builds wally-gui and wally-web for the tablets (armv7, musl) and creates the update package
+# in dist/ (wally-<version>.tar.gz + manifest.json).
 #
-#   ./compila.sh [versione]     senza argomento: la versione di webserver/Cargo.toml
+#   ./compila.sh [version]      without argument: the version in webserver/Cargo.toml
 #
-# ATTENZIONE: ricompilare una versione già pubblicata ne cambia lo sha256 e riscrive
-# dist/manifest.json. Prima di compilare, alza la versione in gui/Cargo.toml e
+# CAREFUL: rebuilding a version already published changes its sha256 and rewrites
+# dist/manifest.json. Before building, raise the version in gui/Cargo.toml and
 # webserver/Cargo.toml.
 set -eu
 W=$(cd "$(dirname "$0")" && pwd)

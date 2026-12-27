@@ -1,0 +1,26 @@
+#!/sbin/openrc-run
+# Web panel wally-web (configuration and updates): runs as root, restarted if it stops.
+
+name="wally-web"
+description="Web panel to configure the tablet"
+
+command="/opt/wally/current/wally-web"
+supervisor="supervise-daemon"
+respawn_delay=3
+respawn_max=0
+output_log="/var/log/wally/web.log"
+error_log="/var/log/wally/web.log"
+
+depend() {
+	need localmount loopback
+	after udev iwd
+}
+
+start_pre() {
+	checkpath -d -o root:root -m 0755 /var/log/wally
+	# the log must not grow forever
+	[ -f "$output_log" ] && [ "$(wc -c < "$output_log")" -gt 1048576 ] && mv -f "$output_log" "$output_log.1"
+	# files exchanged with the display app
+	checkpath -d -o wally:wally -m 0770 /run/wally
+	return 0
+}

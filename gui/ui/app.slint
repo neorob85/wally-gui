@@ -1,12 +1,12 @@
-// Pannello HUD: disegna gli elementi descritti da layout.json (vedi src/layout.rs).
-// Posizioni, testi e stati arrivano dal codice Rust; qui c'è solo l'aspetto.
-// L'anteprima del composer (webserver/web/composer.js) riproduce queste stesse proporzioni:
-// se si cambia un elemento qui, va aggiornato anche là.
+// HUD panel: draws the widgets described by layout.json (see src/layout.rs).
+// Positions, texts and states come from the Rust code; only the look is here.
+// The composer preview (webserver/web/composer.js) reproduces these same proportions:
+// if a widget is changed here, it must be updated there too.
 
-import "../assets/Tab3Sans-Regular.ttf";
-import "../assets/Tab3Sans-Bold.ttf";
+import "../assets/WallySans-Regular.ttf";
+import "../assets/WallySans-Bold.ttf";
 
-// Un elemento della scheda aperta
+// A widget of the open tab
 export struct Tile {
     uid: string,
     kind: string,          // panel | button | switch | sensor | climate | lock | camera
@@ -16,18 +16,18 @@ export struct Tile {
     y: length,
     w: length,
     h: length,
-    on: bool,              // acceso / serratura chiusa
+    on: bool,              // on / lock locked
     available: bool,
-    confirm: bool,         // chiedere conferma prima di agire
-    plain: bool,           // interruttore senza levetta
-    bare: bool,            // senza icona
-    age: string,           // da quanto tempo è aggiornato, vuoto = non mostrarlo
-    value: string,         // valore del sensore / temperatura ambiente
+    confirm: bool,         // ask for confirmation before acting
+    plain: bool,           // switch without a toggle
+    bare: bool,            // without an icon
+    age: string,           // how long ago it was updated, empty = do not show it
+    value: string,         // sensor value / room temperature
     unit: string,
-    state: string,         // stato a parole
-    target: string,        // clima: temperatura impostata
+    state: string,         // state in words
+    target: string,        // climate: set temperature
     has-target: bool,
-    warm: bool,            // clima: sta riscaldando (ambra)
+    warm: bool,            // climate: it is heating (amber)
     has-gauge: bool,
     gauge: image,
     mode: string,
@@ -37,16 +37,16 @@ export struct Tile {
     fan: string,
     fans: [string],
     fan-labels: [string],
-    cam: int,              // telecamera: posizione in Cams.list
-    live: bool,            // telecamera: video dal vivo (altrimenti immagini a intervalli)
+    cam: int,              // camera: position in Cams.list
+    live: bool,            // camera: live video (otherwise pictures at intervals)
 }
 
-// Immagine di una telecamera: separata da Tile perché cambia molte volte al secondo
+// Picture of a camera: separate from Tile because it changes many times per second
 export struct Cam { picture: image, ready: bool, status: string }
 
 export global Cams {
     in property <[Cam]> list;
-    in property <int> full: -1;            // telecamera a schermo intero, -1 = nessuna
+    in property <int> full: -1;            // full-screen camera, -1 = none
     in property <string> full-title;
     in property <bool> has-audio;
     in property <bool> muted;
@@ -61,15 +61,15 @@ export global Cams {
 export struct Tab { name: string, icon: image }
 
 export global Theme {
-    in property <float> s: 1;              // scala: lato corto dello schermo / 800
+    in property <float> s: 1;              // scale: short side of the screen / 800
     in property <color> bg: #01080d;
     in property <color> bg2: #021119;
     in property <color> text: #f4fbff;
     in property <color> muted: #9fb8c2;
-    in property <color> accent: #00e5ff;   // linee e riempimenti
+    in property <color> accent: #00e5ff;   // lines and fills
     in property <color> accent-text: #00e5ff;
     in property <color> amber: #ffb020;
-    in property <color> track: #33454e;    // interruttore spento
+    in property <color> track: #33454e;    // switch off
     in property <image> panel;
     in property <image> tile;
     in property <image> tile-on;
@@ -82,9 +82,9 @@ export global Theme {
     in property <image> i-thermo;
 }
 
-// Azioni verso il codice Rust, con l'eventuale richiesta di conferma
+// Actions towards the Rust code, with the confirmation request if any
 export global Act {
-    callback run(string, string, string);  // azione, elemento, valore
+    callback run(string, string, string);  // action, widget, value
     in-out property <bool> ask: false;
     out property <string> ask-text;
     property <string> kind;
@@ -124,7 +124,7 @@ component Icon inherits Image {
     colorize: Theme.text;
 }
 
-// Pulsante piccolo con testo e/o icona, dentro gli elementi
+// Small button with text and/or icon, inside the widgets
 component HudButton inherits Rectangle {
     in property <string> text;
     in property <image> icon;
@@ -168,7 +168,7 @@ component Toggle inherits Rectangle {
     }
 }
 
-// Titolo con la doppia riga sotto (tratto spesso + linea sottile)
+// Title with the double line below (thick stroke + thin line)
 component Heading inherits Rectangle {
     in property <string> text;
     in property <length> font: 25px * Theme.s;
@@ -187,8 +187,8 @@ component PanelTile inherits Rectangle {
 component ButtonTile inherits Rectangle {
     in property <Tile> d;
     property <bool> wide: root.width > root.height * 1.6;
-    property <bool> stacked: wide || d.bare;      // scritte centrate in altezza
-    property <bool> lead: wide && !d.bare;    // icona a sinistra delle scritte
+    property <bool> stacked: wide || d.bare;      // texts centred vertically
+    property <bool> lead: wide && !d.bare;    // icon on the left of the texts
     property <length> isize: min(root.width * 0.5, root.height * (wide ? 0.5 : 0.4));
     property <length> fs: min(max(min(root.height * 0.17, root.width * 0.12), 17px * Theme.s), 30px * Theme.s);
     opacity: d.available ? 1 : 0.5;
@@ -224,8 +224,8 @@ component SwitchTile inherits Rectangle {
     property <length> isize: d.bare ? 0px : min(root.width * 0.4, root.height * (wide ? 0.40 : d.plain ? 0.38 : 0.33));
     property <length> fs: min(max(min(root.height * 0.15, root.width * (wide ? 0.068 : 0.11)), 17px * Theme.s), 28px * Theme.s);
     property <length> toggle: min(max(root.height * (wide ? 0.28 : 0.17), 22px * Theme.s), 42px * Theme.s);
-    property <length> side: toggle * 1.85 + 28px * Theme.s;   // spazio a destra del testo
-    // senza levetta icona e scritte formano un blocco unico, centrato nel riquadro
+    property <length> side: toggle * 1.85 + 28px * Theme.s;   // room on the right of the text
+    // without a toggle icon and texts make a single block, centred in the tile
     property <length> gap: d.bare ? 0px : wide ? 12px * Theme.s : root.height * 0.05;
     property <length> text-w: min(max(title.preferred-width, status.preferred-width) + 2px, root.width - isize - gap - 28px * Theme.s);
     property <length> start-x: d.plain ? (root.width - isize - gap - text-w) / 2 : root.height * 0.15;
@@ -260,16 +260,16 @@ component SwitchTile inherits Rectangle {
     }
     TouchArea {
         enabled: d.available;
-        clicked => { Act.request("switch", d.uid, d.on ? "off" : "on", (d.on ? "Spegnere " : "Accendere ") + d.title + "?", d.confirm); }
+        clicked => { Act.request("switch", d.uid, d.on ? "off" : "on", (d.on ? "Turn off " : "Turn on ") + d.title + "?", d.confirm); }
     }
 }
 
 component SensorTile inherits Rectangle {
     in property <Tile> d;
     property <bool> wide: root.width > root.height * 1.35;
-    property <bool> mid: d.bare && !d.has-gauge;   // solo scritte: al centro
+    property <bool> mid: d.bare && !d.has-gauge;   // texts only: in the middle
     property <bool> stacked: wide || mid;
-    // la riga del tempo prende posto in basso: in alto se largo, altrimenti si accorcia il resto
+    // the time line takes room at the bottom: at the top if wide, otherwise the rest gets shorter
     property <length> lift: d.age != "" && stacked ? 9px * Theme.s : 0px;
     property <length> ch: root.height - (d.age != "" && !stacked ? 22px * Theme.s : 0px);
     property <length> isize: mid ? 0px : d.has-gauge ? min(root.width * 0.62, ch * (wide ? 0.78 : 0.5)) : min(root.width * 0.4, ch * (wide ? 0.44 : 0.3));
@@ -330,13 +330,13 @@ component LockTile inherits Rectangle {
     }
     HudButton {
         x: pad; y: root.height - btn - pad; width: (root.width - 2.6 * pad) / 2; height: btn;
-        text: "Apri"; enabled: d.available;
-        clicked => { Act.request("unlock", d.uid, "", "Aprire " + d.title + "?", d.confirm); }
+        text: "Open"; enabled: d.available;
+        clicked => { Act.request("unlock", d.uid, "", "Open " + d.title + "?", d.confirm); }
     }
     HudButton {
         x: root.width - self.width - pad; y: root.height - btn - pad; width: (root.width - 2.6 * pad) / 2; height: btn;
-        text: "Chiudi"; enabled: d.available;
-        clicked => { Act.request("lock", d.uid, "", "Chiudere " + d.title + "?", d.confirm); }
+        text: "Close"; enabled: d.available;
+        clicked => { Act.request("lock", d.uid, "", "Close " + d.title + "?", d.confirm); }
     }
 }
 
@@ -349,7 +349,7 @@ component CameraTile inherits Rectangle {
     Frame { source: Theme.tile; }
     Rectangle {
         x: pad; y: pad; width: root.width - 2 * pad; height: root.height - 2 * pad;
-        clip: true;   // senza angoli tondi: costerebbero un passaggio in più della GPU a ogni immagine
+        clip: true;   // no round corners: they would cost one more GPU pass at every picture
         if c.ready: Image { width: 100%; height: 100%; source: c.picture; image-fit: cover; opacity: c.status == "" ? 1 : 0.35; }
         if !c.ready: Icon { size: min(parent.width, parent.height) * 0.3; x: (parent.width - self.width) / 2; y: parent.height * 0.16; source: d.icon; colorize: Theme.muted; }
         if c.status != "": Label {
@@ -384,7 +384,7 @@ component CameraFull inherits Rectangle {
     }
     if Cams.has-audio: Rectangle {
         x: parent.width - 460 * u; y: 0px; width: 460 * u; height: 76 * u;
-        TouchArea { }   // un tocco fra i pulsanti non deve chiudere il video
+        TouchArea { }   // a touch between the buttons must not close the video
         HudButton {
             x: 0px; y: 8 * u; width: 76 * u; height: 60 * u;
             has-icon: true; icon: Theme.i-minus; enabled: Cams.volume > 0;
@@ -417,7 +417,7 @@ component ClimateTile inherits Rectangle {
     property <bool> show-fans: full && d.fans.length > 0 && root.height >= (show-modes ? 380 * u : 300 * u);
     property <length> body-y: 66 * u;
     property <length> body-h: root.height - body-y - (show-modes ? 98 * u : 0px) - (show-fans ? 66 * u : 0px) - 16 * u;
-    // con poco spazio in larghezza l'indicatore circolare non c'è
+    // with little room in width there is no round gauge
     property <bool> roomy: root.width >= 520 * u && d.has-gauge;
     property <length> g: min(body-h, root.width * 0.24);
     property <length> right-x: roomy ? root.width * 0.52 : pad;
@@ -427,7 +427,7 @@ component ClimateTile inherits Rectangle {
     Frame { source: Theme.panel; }
 
     if full: Heading { x: pad; y: 12 * u; width: root.width - 2 * pad; text: d.title; }
-    // stato (o ambiente, se non c'è l'indicatore) a destra del titolo
+    // state (or room temperature, if there is no gauge) on the right of the title
     if full: Label {
         x: root.width * 0.5; width: root.width * 0.5 - pad - 4 * u; y: 14 * u; height: 32 * u;
         horizontal-alignment: right; font-size: 19 * u;
@@ -443,7 +443,7 @@ component ClimateTile inherits Rectangle {
     }
     if full && roomy: Label {
         x: pad + g + 6 * u; width: right-x - self.x - 6 * u; y: body-y + body-h / 2 + 12 * u; height: 24 * u;
-        text: "ambiente"; font-size: 18 * u; color: Theme.muted;
+        text: "room"; font-size: 18 * u; color: Theme.muted;
     }
     if full && d.has-target: HudButton {
         x: right-x; y: body-y + (body-h - step) / 2; width: step; height: step;
@@ -456,7 +456,7 @@ component ClimateTile inherits Rectangle {
     }
     if full && d.has-target: Label {
         x: right-x + step; width: right-w - 2 * step; y: body-y + body-h / 2 + 18 * u; height: 24 * u;
-        text: "impostata"; font-size: 17 * u; color: Theme.muted;
+        text: "set"; font-size: 17 * u; color: Theme.muted;
     }
     if full && d.has-target: HudButton {
         x: right-x + right-w - step; y: body-y + (body-h - step) / 2; width: step; height: step;
@@ -477,7 +477,7 @@ component ClimateTile inherits Rectangle {
     if show-fans: Rectangle {
         x: pad - 4 * u; width: root.width - 2 * self.x; height: 56 * u;
         y: root.height - self.height - 16 * u;
-        Label { x: 4 * u; width: 90 * u; height: 100%; text: "Ventola"; font-size: 19 * u; color: Theme.muted; horizontal-alignment: left; }
+        Label { x: 4 * u; width: 90 * u; height: 100%; text: "Fan"; font-size: 19 * u; color: Theme.muted; horizontal-alignment: left; }
         for m[i] in d.fans: HudButton {
             width: (parent.width - 94 * u) / d.fans.length - 4 * u; height: 100%;
             x: 94 * u + i * (parent.width - 94 * u) / d.fans.length + 2 * u;
@@ -487,7 +487,7 @@ component ClimateTile inherits Rectangle {
         }
     }
 
-    // versione compatta: titolo, ambiente, impostata con − e +
+    // compact version: title, room temperature, set temperature with − and +
     property <length> cb: min(root.height * 0.3, 60 * u);
     if !full: Label { x: 10 * u; width: root.width - 20 * u; y: root.height * (d.age == "" ? 0.08 : 0.05); height: root.height * 0.18; text: d.title; font-size: min(24 * u, self.height * 0.8); font-weight: 700; }
     if !full && d.age != "": Label { x: 10 * u; width: root.width - 20 * u; y: root.height * 0.22; height: root.height * 0.11; text: d.age; font-size: min(15 * u, self.height * 0.85); color: Theme.muted; }
@@ -508,33 +508,33 @@ component ClimateTile inherits Rectangle {
 export component AppWindow inherits Window {
     preferred-width: 800px;
     preferred-height: 1280px;
-    title: "tab3-gui";
-    default-font-family: "Tab3 Sans";
+    title: "wally-gui";
+    default-font-family: "Wally Sans";
     default-font-size: 22px * Theme.s;
     background: @linear-gradient(180deg, Theme.bg2 0%, Theme.bg 30%, Theme.bg 70%, Theme.bg2 100%);
 
     in property <string> clock: "--:--";
     in property <string> date;
-    in property <string> panel-title: "CASA";
-    in property <string> ip;               // indirizzo del tablet, vuoto = senza rete
+    in property <string> panel-title: "HOME";
+    in property <string> ip;               // address of the tablet, empty = no network
     in property <image> panel-icon;
     in property <bool> connected;
-    in property <int> battery: -1;        // percentuale, -1 = sconosciuta
+    in property <int> battery: -1;        // percentage, -1 = unknown
     in property <bool> charging;
     in property <[Tile]> tiles;
     in property <[Tab]> tabs;
     in property <int> current-tab;
-    in property <string> message;         // avviso al centro (nessun layout, errore)
+    in property <string> message;         // notice in the middle (no layout, error)
     in property <bool> screen-off;
     callback tab-selected(int);
 
     property <length> u: 1px * Theme.s;
     property <bool> narrow: root.width < 1000 * u;
 
-    // Con una telecamera a schermo intero il resto non si disegna: raddoppierebbe il lavoro
+    // With a camera in full screen the rest is not drawn: it would double the work
     property <bool> shown: Cams.full < 0;
 
-    // Barra superiore
+    // Top bar
     Rectangle {
         visible: root.shown;
         x: 10 * u; y: 10 * u; width: root.width - 20 * u; height: 76 * u;
@@ -563,7 +563,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Elementi della scheda
+    // Widgets of the tab
     for t in root.tiles: Rectangle {
         x: t.x; y: t.y; width: t.w; height: t.h;
         visible: root.shown;
@@ -582,7 +582,7 @@ export component AppWindow inherits Window {
         Label { x: 40 * u; width: parent.width - 80 * u; height: 100%; text: root.message; font-size: 26 * u; wrap: word-wrap; overflow: clip; }
     }
 
-    // Barra delle schede (scorre se non entrano)
+    // Tab bar (it scrolls if they do not fit)
     if root.tabs.length > 0: Rectangle {
         property <length> tab-w: max((self.width - 20 * u) / root.tabs.length, 190 * u);
         x: 10 * u; y: root.height - self.height - 10 * u; width: root.width - 20 * u; height: 88 * u;
@@ -604,23 +604,23 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Telecamera a schermo intero
+    // Full-screen camera
     if Cams.full >= 0: CameraFull { width: 100%; height: 100%; }
 
-    // Finestra di conferma
+    // Confirmation window
     if Act.ask: Rectangle {
         background: #000000b0;
-        TouchArea { }   // blocca i tocchi sotto
+        TouchArea { }   // blocks the touches below
         Rectangle {
             width: min(640 * u, root.width - 60 * u); height: 320 * u;
             Frame { source: Theme.dialog; }
             Label { x: 40 * u; width: parent.width - 80 * u; y: 24 * u; height: 160 * u; text: Act.ask-text; font-size: 30 * u; font-weight: 700; wrap: word-wrap; overflow: clip; }
-            HudButton { x: 36 * u; width: parent.width / 2 - 48 * u; y: 204 * u; height: 80 * u; font: 26 * u; text: "Annulla"; clicked => { Act.ask = false; } }
-            HudButton { x: parent.width / 2 + 12 * u; width: parent.width / 2 - 48 * u; y: 204 * u; height: 80 * u; font: 26 * u; text: "Conferma"; selected: true; warm: true; clicked => { Act.confirmed(); } }
+            HudButton { x: 36 * u; width: parent.width / 2 - 48 * u; y: 204 * u; height: 80 * u; font: 26 * u; text: "Cancel"; clicked => { Act.ask = false; } }
+            HudButton { x: parent.width / 2 + 12 * u; width: parent.width / 2 - 48 * u; y: 204 * u; height: 80 * u; font: 26 * u; text: "Confirm"; selected: true; warm: true; clicked => { Act.confirmed(); } }
         }
     }
 
-    // Schermo spento: velo nero che assorbe il tocco di riaccensione
+    // Screen off: black veil that absorbs the touch that turns it back on
     if root.screen-off: Rectangle {
         background: black;
         TouchArea { }

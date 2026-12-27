@@ -1,29 +1,29 @@
-//! Grafica HUD generata una volta sola all'avvio (o quando cambia il tema).
+//! HUD graphics generated only once at startup (or when the theme changes).
 //!
-//! I bordi luminosi con gli angoli tagliati sono immagini piccole, divise in 9 parti: gli angoli
-//! restano intatti e i lati si allungano. Per la GPU costano come un'immagine qualsiasi, senza
-//! sfocature da ricalcolare a ogni fotogramma.
+//! The glowing borders with cut corners are small pictures, split into 9 parts: the corners
+//! stay intact and the sides stretch. For the GPU they cost like any other picture, without
+//! blurs to compute again at every frame.
 
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::collections::HashMap;
 
 type Rgb = (u8, u8, u8);
 
-/// Come disegnare una cornice. Le misure sono in pixel per uno schermo con lato corto di 800.
+/// How to draw a frame. Sizes are in pixels for a screen whose short side is 800.
 struct Frame {
-    cut: f32,          // taglio degli angoli
-    margin: f32,       // spazio per l'alone esterno
-    line: f32,         // spessore del bordo
-    line_alpha: f32,   // opacità del bordo sui lati (agli angoli è piena)
-    glow: f32,         // intensità dell'alone
+    cut: f32,          // corner cut
+    margin: f32,       // room for the outer glow
+    line: f32,         // border thickness
+    line_alpha: f32,   // border opacity on the sides (full at the corners)
+    glow: f32,         // glow intensity
     glow_size: f32,
-    double: bool,      // seconda linea interna, più tenue
+    double: bool,      // second inner line, fainter
     color: Rgb,
     fill_top: (Rgb, f32),
     fill_bottom: (Rgb, f32),
 }
 
-/// Distanza (negativa all'interno) da un rettangolo centrato nell'origine con angoli tagliati.
+/// Distance (negative inside) from a rectangle centred on the origin with cut corners.
 fn chamfer_box(x: f32, y: f32, half: f32, cut: f32) -> f32 {
     let (mut px, mut py) = (x.abs() - half, y.abs() - half);
     if py > px {
@@ -40,7 +40,7 @@ fn chamfer_box(x: f32, y: f32, half: f32, cut: f32) -> f32 {
     }
 }
 
-/// Sovrappone un colore (con opacità `a`) a un pixel con alfa premoltiplicato.
+/// Blends a colour (with opacity `a`) over a pixel with premultiplied alpha.
 fn over(dst: &mut [f32; 4], c: Rgb, a: f32) {
     let a = a.clamp(0.0, 1.0);
     for (d, s) in dst.iter_mut().zip([c.0, c.1, c.2]) {
@@ -61,7 +61,7 @@ fn pixels(w: u32, h: u32, f: impl Fn(f32, f32) -> [f32; 4]) -> Image {
 
 impl Frame {
     fn render(&self, s: f32) -> Image {
-        // il bordo della divisione in 9 parti comprende alone, taglio e un tratto di lato
+        // the border of the 9-part split includes glow, cut and a piece of side
         let edge = ((self.margin + self.cut) * s + 4.0).ceil();
         let size = edge * 2.0 + 8.0;
         let half = size / 2.0 - self.margin * s;
@@ -75,12 +75,12 @@ impl Frame {
             let (ct, cb) = (self.fill_top.0, self.fill_bottom.0);
             let mut px = [0.0; 4];
             over(&mut px, (mix(ct.0, cb.0), mix(ct.1, cb.1), mix(ct.2, cb.2)), inside * (self.fill_top.1 + (self.fill_bottom.1 - self.fill_top.1) * t));
-            // alone: sfuma verso l'interno e, più corto, verso l'esterno
+            // glow: fades towards the inside and, shorter, towards the outside
             let r = self.glow_size * s;
             let fade_out = (1.0 - d.max(0.0) / (self.margin * s).max(1.0)).clamp(0.0, 1.0);
             let g = if d < 0.0 { (d / r).exp() } else { (-d / (r * 0.4)).exp() * fade_out };
             over(&mut px, self.color, g * self.glow);
-            // il bordo è più luminoso vicino agli angoli
+            // the border is brighter near the corners
             let corner = ((cx.abs().min(cy.abs()) - (half - self.cut * s - 4.0)) / 4.0).clamp(0.0, 1.0);
             let a = self.line_alpha + (1.0 - self.line_alpha) * corner;
             over(&mut px, self.color, (0.5 + line / 2.0 - (d + line / 2.0).abs()).clamp(0.0, 1.0) * a);
@@ -110,7 +110,7 @@ pub const AMBER: Rgb = (255, 176, 32);
 pub fn frames(dark: bool, accent: Rgb, s: f32) -> Frames {
     let shade = |c: Rgb, k: f32| ((c.0 as f32 * k) as u8, (c.1 as f32 * k) as u8, (c.2 as f32 * k) as u8);
     let white = (255, 255, 255);
-    // tinta di fondo: nero-blu o bianco, appena colorata dal colore scelto
+    // background tint: blue-black or white, slightly coloured by the chosen colour
     let (top, bottom, solid) = if dark {
         ((shade(accent, 0.13), 0.75), ((1, 8, 13), 0.80), ((2, 14, 20), 1.0))
     } else {
@@ -142,10 +142,10 @@ pub fn frames(dark: bool, accent: Rgb, s: f32) -> Frames {
     }
 }
 
-/// Numero di segmenti dell'indicatore circolare.
+/// Number of segments of the round gauge.
 pub const GAUGE_STEPS: i32 = 20;
 
-/// Indicatore circolare a segmenti, con i primi `level` accesi (da in basso a sinistra).
+/// Round gauge made of segments, with the first `level` lit (from bottom left).
 pub fn gauge(level: i32, accent: Rgb, dark: bool, s: f32) -> Image {
     let size = (170.0 * s).round();
     let (r_out, r_in) = (size * 0.47, size * 0.375);
@@ -153,15 +153,15 @@ pub fn gauge(level: i32, accent: Rgb, dark: bool, s: f32) -> Image {
     pixels(size as u32, size as u32, |x, y| {
         let (dx, dy) = (x - size / 2.0, y - size / 2.0);
         let r = (dx * dx + dy * dy).sqrt();
-        // angolo da 0 a 300°, partendo da in basso a sinistra in senso orario
+        // angle from 0 to 300°, starting from bottom left clockwise
         let deg = (dx.atan2(-dy).to_degrees() + 150.0).rem_euclid(360.0);
         let mut px = [0.0; 4];
-        // cerchio sottile esterno
+        // thin outer circle
         over(&mut px, accent, (1.0 - (r - size * 0.49).abs()).clamp(0.0, 1.0) * 0.35);
         if deg <= 300.0 {
             let step = 300.0 / GAUGE_STEPS as f32;
             let i = (deg / step) as i32;
-            let in_step = (deg - i as f32 * step).min((i + 1) as f32 * step - deg); // gradi dal bordo del segmento
+            let in_step = (deg - i as f32 * step).min((i + 1) as f32 * step - deg); // degrees from the edge of the segment
             let side = in_step.to_radians() * r - 1.5 * s;
             let ring = (r_out - r).min(r - r_in);
             let a = (side.min(ring) + 0.5).clamp(0.0, 1.0);
@@ -171,7 +171,7 @@ pub fn gauge(level: i32, accent: Rgb, dark: bool, s: f32) -> Image {
     })
 }
 
-/// Icone condivise con il composer del pannello web (assets/icons.json), tratto bianco da colorare.
+/// Icons shared with the composer of the web panel (assets/icons.json), white stroke to be coloured.
 pub struct Icons {
     paths: HashMap<String, String>,
     cache: std::cell::RefCell<HashMap<String, Image>>,
@@ -183,7 +183,7 @@ impl Icons {
         Icons { paths, cache: Default::default() }
     }
 
-    /// Icona per nome; vuota se il nome non esiste.
+    /// Icon by name; empty if the name does not exist.
     pub fn get(&self, name: &str) -> Image {
         let Some(d) = self.paths.get(name) else { return Image::default() };
         self.cache

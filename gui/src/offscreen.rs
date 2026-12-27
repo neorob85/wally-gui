@@ -1,9 +1,9 @@
-//! Prova dell'interfaccia sul PC senza finestra (solo con la feature `desktop`).
+//! Test of the interface on a PC without a window (only with the `desktop` feature).
 //!
-//!   TAB3_OFFSCREEN=1280x800 tab3-gui config.toml
+//!   WALLY_DATA=/tmp/test WALLY_OFFSCREEN=1280x800 wally-gui
 //!
-//! Disegna in memoria con il renderer software. Le immagini si ottengono come sul tablet (file
-//! `shot.request`, vedi main.rs); i tocchi si simulano scrivendo "x y" nel file `tap` accanto.
+//! Draws in memory with the software renderer. Pictures are taken as on the tablet (file
+//! `shot.request`, see main.rs); touches are simulated by writing "x y" in the file `tap`, both in the run folder (see `paths`).
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -26,7 +26,7 @@ impl Platform for Offscreen {
     }
 
     fn run_event_loop(&self) -> Result<(), PlatformError> {
-        let tap = crate::cache_dir().join("tap");
+        let tap = crate::paths::run_dir().join("tap");
         loop {
             slint::platform::update_timers_and_animations();
             if let Ok(text) = std::fs::read_to_string(&tap) {
@@ -50,5 +50,5 @@ pub fn install(size: &str) {
     let (w, h) = size.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or((1280, 800));
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     window.set_size(PhysicalSize::new(w, h));
-    slint::platform::set_platform(Box::new(Offscreen { window, start: Instant::now() })).expect("piattaforma di prova");
+    slint::platform::set_platform(Box::new(Offscreen { window, start: Instant::now() })).expect("test platform");
 }

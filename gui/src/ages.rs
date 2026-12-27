@@ -1,8 +1,8 @@
-//! Da quanto tempo un valore non si aggiorna o non cambia.
+//! How long a value has not been updated or has not changed.
 //!
-//! Quando ci si collega, il broker rimanda gli ultimi valori conservati («retained»): non sono
-//! aggiornamenti veri. Se il valore è quello già noto si tiene l'orario salvato su file; se è diverso è
-//! cambiato mentre l'app era ferma, e il momento non si conosce: meglio non mostrare nulla che un tempo falso.
+//! When connecting, the broker sends again the last values it kept («retained»): they are not
+//! real updates. If the value is the one already known the time saved on file is kept; if it is
+//! different it changed while the app was stopped, and the moment is unknown: better to show nothing than a false time.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,19 +11,19 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
 pub struct Record {
     value: String,
-    /// secondi dal 1970; assente = non si sa
+    /// seconds since 1970; missing = unknown
     pub changed: Option<i64>,
     pub updated: Option<i64>,
 }
 
 pub struct Ages {
     map: BTreeMap<String, Record>,
-    /// da salvare: `Some(true)` = subito, `Some(false)` = con calma
+    /// to be saved: `Some(true)` = at once, `Some(false)` = whenever
     pending: Option<bool>,
     saved: Instant,
 }
 
-/// Ora attuale, se l'orologio è già stato regolato (all'avvio può essere fermo a una data vecchia).
+/// Current time, if the clock has already been set (at boot it can be stuck on an old date).
 pub fn now() -> Option<i64> {
     let t = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
     (t > 1_750_000_000).then_some(t)
@@ -46,7 +46,7 @@ impl Ages {
         self.map.get(key)
     }
 
-    /// Valore arrivato dal broker. `urgent`: un cambio va salvato subito (stati, non misure).
+    /// Value received from the broker. `urgent`: a change must be saved at once (states, not measurements).
     pub fn receive(&mut self, key: String, value: &str, retained: bool, urgent: bool, now: Option<i64>) {
         let known = self.map.contains_key(&key);
         let r = self.map.entry(key).or_default();
@@ -56,7 +56,7 @@ impl Ages {
             return;
         }
         if different {
-            // il primo valore in assoluto non è un cambio
+            // the very first value is not a change
             r.changed = if known { live } else { None };
             r.value = value.into();
         }
@@ -69,7 +69,7 @@ impl Ages {
         self.pending = Some(true);
     }
 
-    /// Dimentica ciò che non è più nel layout.
+    /// Forgets what is no longer in the layout.
     pub fn keep(&mut self, keys: &BTreeSet<String>) {
         let n = self.map.len();
         self.map.retain(|k, _| keys.contains(k));
@@ -78,7 +78,7 @@ impl Ages {
         }
     }
 
-    /// Testo da salvare, se è il momento: gli stati subito, le misure al massimo ogni 30 secondi.
+    /// Text to save, if it is time: states at once, measurements at most every 30 seconds.
     pub fn to_save(&mut self) -> Option<String> {
         let urgent = self.pending?;
         if !urgent && self.saved.elapsed() < Duration::from_secs(30) {
@@ -89,7 +89,7 @@ impl Ages {
     }
 }
 
-/// Durata in breve: secondi sotto il minuto, poi minuti, ore e giorni.
+/// Short duration: seconds below one minute, then minutes, hours and days.
 pub fn duration(from: i64, now: i64) -> String {
     let s = (now - from).max(0);
     let m = s / 60;
@@ -97,13 +97,13 @@ pub fn duration(from: i64, now: i64) -> String {
         0 => format!("{s} s"),
         1..=59 => format!("{m} min"),
         60..=2879 => format!("{} h", m / 60),
-        _ => format!("{} g", m / 1440),
+        _ => format!("{} d", m / 1440),
     }
 }
 
-/// «5 min fa»
+/// «5 min ago»
 pub fn ago(from: i64, now: i64) -> String {
-    format!("{} fa", duration(from, now))
+    format!("{} ago", duration(from, now))
 }
 
 #[cfg(test)]
@@ -111,25 +111,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn orari() {
+    fn times() {
         let mut a = Ages::load(None);
         let k = || "t|".to_string();
         let r = |a: &Ages| a.get("t|").map(|r| (r.changed, r.updated)).unwrap();
-        a.receive(k(), "ON", true, true, Some(100)); // valore conservato: non si sa di quando sia
+        a.receive(k(), "ON", true, true, Some(100)); // retained value: nobody knows when it is from
         assert_eq!(r(&a), (None, None));
-        a.receive(k(), "ON", false, true, Some(200)); // ripetuto dal vivo: aggiornato ma non cambiato
+        a.receive(k(), "ON", false, true, Some(200)); // repeated live: updated but not changed
         assert_eq!(r(&a), (None, Some(200)));
         a.receive(k(), "OFF", false, true, Some(300));
         assert_eq!(r(&a), (Some(300), Some(300)));
         a.receive(k(), "OFF", false, true, Some(400));
         assert_eq!(r(&a), (Some(300), Some(400)));
-        // riavvio: stesso valore, orari conservati; valore diverso, orari sconosciuti
+        // restart: same value, times kept; different value, times unknown
         let mut b = Ages::load(a.to_save());
         b.receive(k(), "OFF", true, true, Some(500));
         assert_eq!(r(&b), (Some(300), Some(400)));
         b.receive(k(), "ON", true, true, Some(500));
         assert_eq!(r(&b), (None, None));
-        // orologio non ancora regolato
+        // clock not set yet
         b.receive(k(), "OFF", false, true, None);
         assert_eq!(r(&b), (None, None));
         b.keep(&BTreeSet::new());
@@ -137,8 +137,8 @@ mod tests {
     }
 
     #[test]
-    fn testi() {
-        assert_eq!([59, 60, 3599, 3600, 172_799, 172_800].map(|s| ago(0, s)), ["59 s fa", "1 min fa", "59 min fa", "1 h fa", "47 h fa", "2 g fa"]);
-        assert_eq!(ago(100, 50), "0 s fa");
+    fn texts() {
+        assert_eq!([59, 60, 3599, 3600, 172_799, 172_800].map(|s| ago(0, s)), ["59 s ago", "1 min ago", "59 min ago", "1 h ago", "47 h ago", "2 d ago"]);
+        assert_eq!(ago(100, 50), "0 s ago");
     }
 }

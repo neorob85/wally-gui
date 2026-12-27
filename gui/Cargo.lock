@@ -4471,30 +4471,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tab3-gui"
-version = "0.5.14"
-dependencies = [
- "futures-util",
- "http-auth",
- "input",
- "libc",
- "png",
- "retina",
- "rumqttc",
- "serde",
- "serde_json",
- "slint",
- "slint-build",
- "symphonia-codec-aac",
- "symphonia-core",
- "tokio",
- "toml",
- "ureq",
- "url",
- "zune-jpeg",
-]
-
-[[package]]
 name = "taffy"
 version = "0.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5016,6 +4992,30 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "wally-gui"
+version = "0.6.0"
+dependencies = [
+ "futures-util",
+ "http-auth",
+ "input",
+ "libc",
+ "png",
+ "retina",
+ "rumqttc",
+ "serde",
+ "serde_json",
+ "slint",
+ "slint-build",
+ "symphonia-codec-aac",
+ "symphonia-core",
+ "tokio",
+ "toml",
+ "ureq",
+ "url",
+ "zune-jpeg",
 ]
 
 [[package]]

@@ -1,41 +1,28 @@
-//! Impostazioni del server web: /etc/tab3/web.toml
+//! Settings of the web panel (config/web.toml, see `paths`) and system accounts.
 
+use crate::paths;
 use serde::{Deserialize, Serialize};
 
-pub const PATH: &str = "/etc/tab3/web.toml";
-
-/// Percorsi usati dall'app grafica
-pub const GUI_CONFIG: &str = "/home/user/.config/tab3-gui/config.toml";
-pub const GUI_STATE: &str = "/home/user/.cache/tab3-gui/state.json";
-/// Schermate dell'app, create con il composer
-pub const GUI_LAYOUT: &str = "/home/user/.config/tab3-gui/layout.json";
-/// Indirizzi e password delle telecamere
-pub const GUI_CAMERAS: &str = "/home/user/.config/tab3-gui/cameras.json";
-pub const GUI_CACHE: &str = "/home/user/.cache/tab3-gui";
-/// Risultato dell'ultima ricerca dei dispositivi MQTT
-pub const DEVICES: &str = "/etc/tab3/devices.json";
-pub const GUI_USER: &str = "user";
-
-/// Percorso effettivo di un file. Per le prove sul PC la variabile TAB3_ROOT indica una cartella
-/// che fa da radice; sul tablet non è impostata.
+/// Real path of a system file. During tests on a PC (`WALLY_DATA`) system files such as
+/// /sys/class/backlight are looked for inside that folder; on the tablet nothing changes.
 pub fn file(path: &str) -> String {
-    test_root().unwrap_or_default() + path
+    paths::test_root().map(|r| r.to_string_lossy().into_owned()).unwrap_or_default() + path
 }
 
-pub fn test_root() -> Option<String> {
-    std::env::var("TAB3_ROOT").ok().filter(|r| !r.is_empty())
+pub fn test_root() -> Option<std::path::PathBuf> {
+    paths::test_root()
 }
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Settings {
-    /// Porta HTTP del pannello
+    /// HTTP port of the panel
     pub port: u16,
-    /// Server degli aggiornamenti: IP (es. xxx.xxx.xxx.xxx) oppure URL completo
+    /// Update server: an IP (e.g. xxx.xxx.xxx.xxx) or a full URL
     pub update_server: String,
-    /// Controllo e installazione automatici
+    /// Automatic check and installation
     pub auto_update: bool,
-    /// Ogni quante ore controllare
+    /// How many hours between checks
     pub check_hours: u32,
 }
 
@@ -46,21 +33,23 @@ impl Default for Settings {
 }
 
 pub fn load() -> Settings {
-    std::fs::read_to_string(file(PATH)).ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()
+    std::fs::read_to_string(paths::web_config()).ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()
 }
 
 pub fn save(s: &Settings) -> std::io::Result<()> {
-    std::fs::create_dir_all(file("/etc/tab3"))?;
+    let path = paths::web_config();
+    std::fs::create_dir_all(path.parent().unwrap())?;
     let text = toml::to_string_pretty(s).map_err(std::io::Error::other)?;
-    crate::util::write_atomic(&file(PATH), text.as_bytes(), 0o644)
+    // only for root: it decides where updates come from
+    crate::util::write_atomic(&path, text.as_bytes(), 0o600)
 }
 
-/// uid/gid dell'utente dell'app grafica (da /etc/passwd)
-pub fn gui_uid_gid() -> (u32, u32) {
+/// uid/gid of a user (from /etc/passwd); 10000 if it does not exist.
+pub fn user_ids(user: &str) -> (u32, u32) {
     let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
     for line in passwd.lines() {
         let f: Vec<&str> = line.split(':').collect();
-        if f.len() > 3 && f[0] == GUI_USER {
+        if f.len() > 3 && f[0] == user {
             return (f[2].parse().unwrap_or(10000), f[3].parse().unwrap_or(10000));
         }
     }

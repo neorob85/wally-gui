@@ -1,4 +1,4 @@
 fn main() {
-    // compila ui/app.slint in codice Rust al momento della build
-    slint_build::compile("ui/app.slint").expect("errore nel file .slint");
+    // compiles ui/app.slint into Rust code at build time
+    slint_build::compile("ui/app.slint").expect("error in the .slint file");
 }

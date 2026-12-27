@@ -1,7 +1,7 @@
-//! Terminale web: una shell (root) su uno pseudo-terminale, collegata al browser via WebSocket.
+//! Web terminal: a (root) shell on a pseudo-terminal, connected to the browser via WebSocket.
 //!
-//! Protocollo: il browser invia JSON `{"t":"i","d":"testo"}` (tasti) o `{"t":"r","c":colonne,"r":righe}`
-//! (ridimensionamento); il server invia l'output della shell come messaggi binari.
+//! Protocol: the browser sends JSON `{"t":"i","d":"text"}` (keys) or `{"t":"r","c":columns,"r":rows}`
+//! (resize); the server sends the shell output as binary messages.
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
@@ -11,7 +11,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 pub async fn ws(ws: WebSocketUpgrade) -> Response {
     ws.on_upgrade(|socket| async move {
         if let Err(e) = session(socket).await {
-            eprintln!("terminale: {e}");
+            eprintln!("terminal: {e}");
         }
     })
 }

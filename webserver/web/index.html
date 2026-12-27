@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="it">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>tab3 · Pannello di controllo</title>
+  <title>Wally · Control panel</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='6' y='2' width='20' height='28' rx='4' fill='%232563eb'/%3E%3Crect x='9' y='6' width='14' height='18' rx='1.5' fill='white'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="app.css">
   <link rel="stylesheet" href="composer.css">
@@ -15,14 +15,15 @@
       <div class="brand">
         <div class="brand-logo"><svg viewBox="0 0 32 32"><rect x="6" y="2" width="20" height="28" rx="4"/><rect x="9" y="6" width="14" height="18" rx="1.5" class="screen"/></svg></div>
         <div>
-          <div class="brand-name" id="brand-name">tab3</div>
-          <div class="brand-sub">Pannello di controllo</div>
+          <div class="brand-name" id="brand-name">Wally</div>
+          <div class="brand-sub">Control panel</div>
         </div>
       </div>
       <nav class="nav" id="nav"></nav>
       <div class="sidebar-foot">
-        <button class="foot-btn" id="btn-reboot" title="Riavvia il tablet"></button>
-        <button class="foot-btn danger" id="btn-poweroff" title="Spegni il tablet"></button>
+        <select class="foot-lang" id="lang-select" aria-label="Language"></select>
+        <button class="foot-btn" id="btn-reboot"></button>
+        <button class="foot-btn danger" id="btn-poweroff"></button>
         <div class="foot-version" id="foot-version"></div>
       </div>
     </aside>
@@ -43,6 +44,7 @@
   <div id="modal-root"></div>
   <script src="vendor/xterm.js"></script>
   <script src="vendor/addon-fit.js"></script>
+  <script src="i18n.js"></script>
   <script src="composer.js"></script>
   <script src="app.js"></script>
 </body>

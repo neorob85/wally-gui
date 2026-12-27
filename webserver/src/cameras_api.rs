@@ -1,19 +1,20 @@
-//! Telecamere: elenco (con le password mai rimandate al browser) e prova dal tablet.
+//! Cameras: list (passwords are never sent back to the browser) and test from the tablet.
 
 use crate::cameras::{Camera, Cameras};
-use crate::util::{ApiError, ApiResult};
-use crate::{gui, settings};
+use crate::util::{self, ApiError, ApiResult};
+use crate::{gui, paths};
+use crate::tr;
 use axum::Json;
 use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
 
-/// Una sola prova alla volta: usa file con nomi fissi.
+/// Only one test at a time: it uses files with fixed names.
 static BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn read() -> Result<Cameras, ApiError> {
-    match std::fs::read_to_string(settings::file(settings::GUI_CAMERAS)) {
+    match std::fs::read_to_string(paths::cameras()) {
         Ok(t) => Cameras::parse(&t).map_err(ApiError::internal),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Cameras::default()),
         Err(e) => Err(e.into()),
@@ -23,7 +24,7 @@ fn read() -> Result<Cameras, ApiError> {
 pub fn write(c: &Cameras) -> Result<(), ApiError> {
     c.check().map_err(ApiError::bad)?;
     let text = serde_json::to_string_pretty(c).map_err(|e| ApiError::internal(e.to_string()))?;
-    gui::write_user_file(&settings::file(settings::GUI_CAMERAS), text.as_bytes())
+    gui::write_user_file(paths::cameras(), text.as_bytes())
 }
 
 fn public(c: &Camera) -> Value {
@@ -34,7 +35,7 @@ pub async fn list() -> ApiResult {
     Ok(Json(json!({ "cameras": read()?.cameras.iter().map(public).collect::<Vec<_>>() })))
 }
 
-/// Telecamera mandata dal browser: `password` manca se non è stata riscritta.
+/// Camera sent by the browser: `password` is missing if it was not typed again.
 #[derive(Deserialize)]
 pub struct Input {
     #[serde(flatten)]
@@ -48,15 +49,15 @@ fn host(url: &str) -> &str {
 }
 
 impl Input {
-    /// Riprende la password salvata, ma solo per lo stesso indirizzo: altrimenti chi apre il
-    /// pannello potrebbe farsela mandare cambiando la destinazione.
+    /// Takes back the saved password, but only for the same address: otherwise whoever opens the
+    /// panel could get it sent somewhere else by changing the destination.
     fn complete(self, saved: &Cameras) -> Result<Camera, ApiError> {
         let mut c = self.camera;
         if self.keep_password {
-            let old = saved.get(&c.id).ok_or_else(|| ApiError::bad("riscrivi la password"))?;
+            let old = saved.get(&c.id).ok_or_else(|| ApiError::bad(tr!("type the password again", "riscrivi la password")))?;
             let same = host(&c.stream) == host(&old.stream) && (c.snapshot.is_empty() || host(&c.snapshot) == host(&old.stream) || host(&c.snapshot) == host(&old.snapshot));
             if !same && !old.password.is_empty() {
-                return Err(ApiError::bad(format!("«{}»: l'indirizzo è cambiato, riscrivi la password", c.name)));
+                return Err(ApiError::bad(tr!("«{}»: the address changed, type the password again", "«{}»: l'indirizzo è cambiato, riscrivi la password", c.name)));
             }
             c.password = old.password.clone();
         }
@@ -89,29 +90,29 @@ pub struct OnvifReq {
     keep_password: bool,
 }
 
-/// Chiede alla telecamera i suoi flussi. Non salva nulla.
+/// Asks the camera for its streams. Saves nothing.
 pub async fn onvif(Json(r): Json<OnvifReq>) -> ApiResult {
     let (host, _) = crate::onvif::parse_address(&r.address).map_err(ApiError::bad)?;
-    // stessa regola del salvataggio: la password salvata va solo alla telecamera a cui appartiene
-    let camera = Camera { id: r.id, name: "telecamera".into(), stream: format!("rtsp://{host}/"), user: r.user, password: r.password, ..Default::default() };
+    // same rule as saving: the saved password only goes to the camera it belongs to
+    let camera = Camera { id: r.id, name: "camera".into(), stream: format!("rtsp://{host}/"), user: r.user, password: r.password, ..Default::default() };
     let c = Input { camera, keep_password: r.keep_password }.complete(&read()?)?;
-    let found = tokio::task::spawn_blocking(move || crate::onvif::discover(&r.address, &c.user, &c.password)).await
+    let found = util::blocking(move || crate::onvif::discover(&r.address, &c.user, &c.password)).await
         .map_err(|e| ApiError::internal(e.to_string()))?
         .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e))?;
     Ok(Json(json!(found)))
 }
 
-/// Fa provare la telecamera all'app grafica, cioè proprio a chi dovrà mostrarla.
+/// Lets the display app test the camera, i.e. exactly the program that will show it.
 pub async fn test(Json(r): Json<Input>) -> ApiResult {
-    let _guard = BUSY.try_lock().map_err(|_| ApiError(StatusCode::CONFLICT, "c'è già una prova in corso".into()))?;
+    let _guard = BUSY.try_lock().map_err(|_| ApiError(StatusCode::CONFLICT, tr!("a test is already running", "c'è già una prova in corso")))?;
     let cam = r.complete(&read()?)?;
     cam.check().map_err(ApiError::bad)?;
-    let dir = settings::file(settings::GUI_CACHE);
-    let path = |n: &str| format!("{dir}/{n}");
+    let dir = paths::run_dir();
+    let path = |n: &str| dir.join(n);
     for f in ["cam.png", "cam.json", "cam.error"] {
         let _ = std::fs::remove_file(path(f));
     }
-    // il file contiene la password: leggibile solo dall'utente dell'app, che lo elimina subito
+    // the file contains the password: readable only by the app user, which deletes it at once
     gui::write_user_file(&path("cam.request"), serde_json::to_string(&cam).map_err(|e| ApiError::internal(e.to_string()))?.as_bytes())?;
     for i in 0..450 {
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -128,12 +129,12 @@ pub async fn test(Json(r): Json<Input>) -> ApiResult {
             let _ = std::fs::remove_file(path("cam.png"));
             return Ok(Json(info));
         }
-        if i == 50 && std::path::Path::new(&path("cam.request")).exists() {
-            break; // nessuno l'ha letta
+        if i == 50 && path("cam.request").exists() {
+            break; // nobody read it
         }
     }
     let _ = std::fs::remove_file(path("cam.request"));
-    Err(ApiError::internal("l'app grafica non risponde: è avviata?"))
+    Err(ApiError::internal(tr!("the display app does not respond: is it running?", "l'app grafica non risponde: è avviata?")))
 }
 
 #[cfg(test)]
@@ -141,11 +142,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn password_solo_allo_stesso_indirizzo() {
+    fn password_only_for_the_same_address() {
         let old = Camera { id: "a".into(), name: "A".into(), stream: "rtsp://xxx.xxx.xxx.xxx:554/sub".into(), password: "x".into(), ..Default::default() };
         let saved = Cameras { cameras: vec![old.clone()] };
         let ask = |stream: &str, snapshot: &str| Input { camera: Camera { stream: stream.into(), snapshot: snapshot.into(), password: String::new(), ..old.clone() }, keep_password: true }.complete(&saved);
-        assert!(ask("rtsp://xxx.xxx.xxx.xxx/altro", "http://xxx.xxx.xxx.xxx/x").is_ok_and(|c| c.password == "x"));
+        assert!(ask("rtsp://xxx.xxx.xxx.xxx/other", "http://xxx.xxx.xxx.xxx/x").is_ok_and(|c| c.password == "x"));
         assert!(ask("rtsp://yyy.yyy.yyy.yyy/sub", "").is_err());
         assert!(ask("rtsp://xxx.xxx.xxx.xxx/sub", "http://yyy.yyy.yyy.yyy/x").is_err());
     }

@@ -1,10 +1,10 @@
-# tab3-gui — pannello HUD per MQTT/Home Assistant (Samsung SM-T310 e altri tablet)
+# wally-gui — pannello HUD per MQTT/Home Assistant (tablet a parete)
 
 > **Dalla versione 0.3.0** le schermate si disegnano con il **Composer** del pannello web e la
 > discovery non gira più nell'app. Vedi la sezione «Schermate (dalla 0.3.0)»; dove le sezioni più
 > vecchie dicono altro (schede automatiche, entità nascoste, discovery nell'app), vale quella.
 
-App Rust + [Slint](https://slint.dev) 1.19 che disegna **direttamente su DRM/KMS** (nessun server grafico) e legge il touch con libinput. Gira su postmarketOS (Nura v26.12, armv7, musl).
+Interfaccia in inglese. App Rust + [Slint](https://slint.dev) 1.19 che disegna **direttamente su DRM/KMS** (nessun server grafico) e legge il touch con libinput. Gira su postmarketOS (Nura v26.12, armv7, musl).
 
 ## Struttura
 
@@ -16,13 +16,14 @@ App Rust + [Slint](https://slint.dev) 1.19 che disegna **direttamente su DRM/KMS
 | `src/discovery.rs` | parser della MQTT discovery (**usato solo dal pannello web**) |
 | `src/hud.rs` | cornici luminose e indicatori, generati all'avvio nel colore scelto; icone |
 | `src/mqtt.rs` | client MQTT (rumqttc) in un thread separato |
-| `src/config.rs` | lettura di `~/.config/tab3-gui/config.toml` |
+| `src/paths.rs` | **tutti i percorsi** dei file dell'app e del pannello web (vedi `../LEGGIMI.md`) |
+| `src/config.rs` | lettura di `/var/lib/wally/config/gui.toml` |
 | `src/cameras.rs` | formato di `cameras.json` (**usato anche dal pannello web**) |
 | `src/camera.rs` | telecamere: RTSP, immagine singola HTTP, nuovi tentativi, prova dal pannello |
 | `src/mfc.rs` | decodifica H.264 con il chip video, V4L2: decoder *stateful* (`s5p-mfc` del SM-T310) o *stateless* (Hantro dei Rockchip, Miia MT-101; request API), scelto da solo |
 | `src/ffmpeg.rs`, `src/decoder.rs` | decodifica H.264 con la CPU (programma `ffmpeg`), sul PC e sui tablet senza decoder hardware (Lenovo TB-7305X); `decoder.rs` sceglie tra i due |
 | `src/h264.rs` | intestazioni H.264: SPS riscritto per il video senza ritardo; per i decoder stateless SPS, PPS, fette, POC e riferimenti |
-| `src/ages.rs` | da quanto tempo un valore è aggiornato o non cambia (orari in `~/.cache/tab3-gui/ages.json`) |
+| `src/ages.rs` | da quanto tempo un valore è aggiornato o non cambia (orari in `/var/lib/wally/state/ages.json`) |
 | `src/audio.rs` | uscita audio ALSA senza librerie, regolatori presi dal profilo UCM |
 | `src/screen.rs` | retroilluminazione, tocchi, calibrazione del touch |
 | `src/offscreen.rs` | prova sul PC senza finestra (feature `desktop`) |
@@ -30,18 +31,18 @@ App Rust + [Slint](https://slint.dev) 1.19 che disegna **direttamente su DRM/KMS
 
 ## Schermate (dalla 0.3.0)
 
-`~/.config/tab3-gui/layout.json`, scritto dal composer: schede, elementi (`panel`, `button`, `switch`,
+`/var/lib/wally/config/layout.json`, scritto dal composer: schede, elementi (`panel`, `button`, `switch`,
 `sensor`, `climate`, `lock`, `camera`), posizioni e collegamenti MQTT. L'app controlla il file ogni secondo e lo
 ricarica senza riavviarsi; se è sbagliato tiene quello precedente e segnala l'errore al pannello web.
 
 - Posizioni in celle, separate per schermo orizzontale (`land`, 48×24) e verticale (`port`, 32×44):
   lo stesso layout si adatta a risoluzioni diverse.
 - L'app si iscrive **solo** ai topic del layout.
-- `client_id` predefinito (`tab3-gui`): si aggiungono le ultime 6 cifre del MAC, così due tablet non si
+- `client_id` predefinito (`wally-gui`, o il vecchio `tab3-gui`): si aggiungono le ultime 6 cifre del MAC, così due tablet non si
   scollegano a vicenda.
 - Clima: lo stato «riscaldamento attivo» compare solo se il dispositivo ha un `action_topic`;
   altrimenti si mostra il modo scelto.
-- Screenshot: creando `~/.cache/tab3-gui/shot.request` l'app scrive `shot.png` accanto.
+- Screenshot: creando `/run/wally/shot.request` l'app scrive `shot.png` accanto.
 
 Per aggiungere un tipo di elemento: `KINDS` in `src/layout.rs`, `live_tile` in `src/main.rs`, il disegno in
 `ui/app.slint`; nel pannello web `WIDGETS`, `FIELDS` e `drawTile` in `web/composer.js`.
@@ -49,9 +50,9 @@ Per aggiungere un tipo di elemento: `KINDS` in `src/layout.rs`, `live_tile` in `
 ### Provare sul PC
 
 ```sh
-TAB3_CACHE=/tmp/prova TAB3_OFFSCREEN=1280x800 tab3-gui config.toml   # compilata con la feature desktop
-echo "640 400" > /tmp/prova/tap        # simula un tocco
-touch /tmp/prova/shot.request          # crea shot.png
+WALLY_DATA=/tmp/prova WALLY_OFFSCREEN=1280x800 wally-gui config.toml   # compilata con la feature desktop
+echo "640 400" > /tmp/prova/run/tap        # simula un tocco
+touch /tmp/prova/run/shot.request          # crea shot.png
 ```
 
 Nella compilazione `desktop` riavvio e spegnimento sono disattivati. Le librerie del tablet valgono solo per
@@ -75,7 +76,7 @@ Compilazione per il tablet (circa 3 minuti la prima volta, poi pochi secondi):
 
 ```sh
 cargo build --release
-# → target/armv7-unknown-linux-musleabihf/release/tab3-gui  (~11 MB)
+# → target/armv7-unknown-linux-musleabihf/release/wally-gui  (~11 MB)
 ```
 
 Provare l'interfaccia sul PC in una finestra (non ancora provato):
@@ -86,20 +87,17 @@ cargo run --release --target x86_64-unknown-linux-gnu --no-default-features --fe
 
 ## Installare e avviare sul tablet
 
-Una volta sola sul tablet:
+Si installa con il pacchetto e `setup.sh` (vedi `../LEGGIMI.md`). Librerie necessarie sul tablet:
 
 ```sh
 sudo apk add libinput libxkbcommon fontconfig font-dejavu libgcc
-sudo addgroup user video && sudo addgroup user input
 ```
 
-Poi, dal PC:
+Per una prova rapida di un binario appena compilato, sul tablet già installato:
 
 ```sh
-ssh tab3 'mkdir -p ~/.config/tab3-gui'
-scp config.example.toml tab3:.config/tab3-gui/config.toml   # poi chmod 600
-scp target/armv7-unknown-linux-musleabihf/release/tab3-gui tab3:
-ssh tab3 'pkill tab3-gui; nohup ./tab3-gui > tab3-gui.log 2>&1 &'
+scp target/armv7-unknown-linux-musleabihf/release/wally-gui <tablet>:/tmp/
+ssh <tablet> 'sudo rc-service wally-gui stop; sudo -u wally /tmp/wally-gui'
 ```
 
 ## Risultati della prima prova (21/12/2026)
@@ -125,7 +123,7 @@ Test della discovery (vanno eseguiti sul tablet, perché sul PC Slint non compil
 
 ```sh
 cargo test --release --no-run   # stampa il percorso del binario di test
-scp <binario> tab3:/tmp/t && ssh tab3 /tmp/t
+scp <binario> <tablet>:/tmp/t && ssh <tablet> /tmp/t
 ```
 
 Misure: RAM circa 11 MB; CPU 0% a riposo, picchi del 10-50% su un core quando arrivano valori (ridisegno software).
@@ -135,30 +133,19 @@ Misure: RAM circa 11 MB; CPU 0% a riposo, picchi del 10-50% su un core quando ar
 Nel composer, alla voce *Sistema*, ci sono i pulsanti **Riavvia** e **Spegni** da mettere in una scheda: entrambi chiedono sempre conferma. L'app esegue `sudo -n /usr/sbin/reboot` o `sudo -n /usr/sbin/poweroff`, permessi senza password solo per questi due comandi:
 
 ```sh
-# /etc/sudoers.d/tab3-gui (root:root, 0440)
-user ALL=(root) NOPASSWD: /usr/sbin/poweroff, /usr/sbin/reboot
+# /etc/sudoers.d/wally (root:root, 0440), scritto da setup.sh
+wally ALL=(root) NOPASSWD: /usr/sbin/poweroff, /usr/sbin/reboot
 ```
 
 ## Avvio automatico (OpenRC)
 
-Il servizio `deploy/tab3-gui.initd` va installato come `/etc/init.d/tab3-gui`:
+Il servizio `webserver/deploy/wally-gui.initd` viene installato da `setup.sh` come `/etc/init.d/wally-gui`:
 
-```sh
-scp deploy/tab3-gui.initd tab3:/tmp/
-ssh tab3 'sudo install -m 755 /tmp/tab3-gui.initd /etc/init.d/tab3-gui && sudo rc-update add tab3-gui default && sudo rc-service tab3-gui start'
-```
-
-- gira come `user` sotto `supervise-daemon`, che lo riavvia dopo 3 s se termina;
-- prima di partire scollega la console di testo del kernel (fbcon, `/sys/class/vtconsole/vtcon1/bind` = 0); allo stop la ricollega;
-- log in `/var/log/tab3-gui.log`.
-
-Aggiornare il programma:
-
-```sh
-cargo build --release
-scp target/armv7-unknown-linux-musleabihf/release/tab3-gui tab3:tab3-gui.new
-ssh tab3 'mv tab3-gui.new tab3-gui && sudo rc-service tab3-gui restart'
-```
+- gira come utente di sistema `wally` (HOME `/var/lib/wally/state`) sotto `supervise-daemon`, che lo
+  riavvia dopo 3 s se termina;
+- prima di partire crea `/run/wally` e scollega la console di testo del kernel (fbcon,
+  `/sys/class/vtconsole/vtcon1/bind` = 0); allo stop la ricollega;
+- log in `/var/log/wally/gui.log`.
 
 L'avviso `Could not open /dev/tty0` nel log è innocuo: la console viene già spenta dal servizio.
 
@@ -168,10 +155,9 @@ Nella barra in alto: icona, percentuale e ⚡ in carica (letta da `/sys/class/po
 
 ## Dalla versione 0.2: firmware e pannello web
 
-L'app ora fa parte del **firmware tab3** insieme al pannello web (`../webserver`): si installa e si
-aggiorna dalla pagina **Aggiornamenti** di http://xxx.xxx.xxx.xxx/ (vedi `../webserver/README.md`).
-Il programma è in `/opt/tab3/current/tab3-gui`; il servizio è `webserver/deploy/tab3-gui.initd`.
-I comandi `scp`/`rc-service` scritti sopra valgono solo per le prove rapide.
+L'app fa parte del **firmware Wally** insieme al pannello web (`../webserver`): si installa e si
+aggiorna dalla pagina **Updates** del pannello (vedi `../webserver/README.md`).
+Il programma è in `/opt/wally/current/wally-gui`; il servizio è `webserver/deploy/wally-gui.initd`.
 
 Novità della 0.2 (impostabili dal pannello web, sezioni *App grafica* e *Schermo*):
 
@@ -181,7 +167,7 @@ Novità della 0.2 (impostabili dal pannello web, sezioni *App grafica* e *Scherm
   primo tocco non attiva comandi) o con il tasto di accensione, che lo spegne anche subito. Touchscreen e tasti si riconoscono
   dalle capacità dichiarate in `/sys/class/input` (multitocco, accensione, volume) oltre che dal nome (dalla 0.5.13);
   luminosità `display.brightness`, rotazione `display.rotation` (0/90/180/270);
-- file `~/.cache/tab3-gui/state.json` con entità e stato MQTT, letto dal pannello web.
+- file `/var/lib/wally/state/state.json` con entità e stato MQTT, letto dal pannello web.
 
 Permessi della retroilluminazione: regola udev `webserver/deploy/71-backlight.rules` (gruppo `video`).
 
@@ -237,10 +223,10 @@ tocco dopo l'avvio dell'app: quel primo tocco può non essere ancora corretto. N
 
 ## Telecamere
 
-Indirizzi, utente e password stanno in `~/.config/tab3-gui/cameras.json` (permessi 0600), separati dal layout.
+Indirizzi, utente e password stanno in `/var/lib/wally/secrets/cameras.json` (root, gruppo wally, permessi 0640: l'app la legge soltanto), separati dal layout.
 Ogni riquadro sceglie: dal vivo o un'immagine ogni N secondi, audio (mai / solo a schermo intero / sempre),
 volume e tempo massimo a schermo intero. Il volume si regola anche dallo schermo: la scelta resta in
-`~/.cache/tab3-gui/volumes.json` e vale finché non lo si cambia nel composer.
+`/var/lib/wally/state/volumes.json` e vale finché non lo si cambia nel composer.
 Il guadagno (`[audio] gain_db`, 0–24, predefinito 12) si regola dalla pagina «Audio» del pannello e si applica
 senza riavvio; un limitatore tiene a bada i picchi. Le connessioni si chiudono in standby e cambiando scheda; a schermo
 intero resta attiva solo la telecamera ingrandita.
@@ -249,7 +235,7 @@ intero resta attiva solo la telecamera ingrandita.
 - Dopo una password rifiutata si aspettano 2 minuti prima di riprovare, per non farsi bloccare dalla telecamera.
 - Misure sull'SM-T310, 640×360 a 15 fps: un video dal vivo circa 85% di un core su due, due video circa 105%,
   un'immagine ogni 5 s circa 2%; RAM 55–72 MB.
-- Con un file `perf` in `~/.cache/tab3-gui/` l'app scrive nel log la velocità di disegno.
+- Con un file `perf` in `/run/wally/` l'app scrive nel log la velocità di disegno.
 - Ritardo del video: molte telecamere non dichiarano che le immagini arrivano in ordine, e il decoder ne tratteneva 16
   (un secondo a 15 fps). `src/h264.rs` completa l'intestazione e ne resta in sospeso una sola; se arrivano immagini B
   si torna all'intestazione originale. `examples/prova_ritardo.rs` misura il ritardo di decoder, rete e telecamera.

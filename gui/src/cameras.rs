@@ -1,26 +1,26 @@
-//! `cameras.json`: indirizzi e credenziali delle telecamere, separati dal layout.
+//! `cameras.json`: addresses and credentials of the cameras, kept apart from the layout.
 //!
-//! Usato sia dall'app grafica sia dal pannello web (che lo include con `#[path]`). Contiene
-//! password: il file è leggibile solo dall'utente dell'app e il pannello non le rimanda mai al browser.
+//! Used both by the display app and by the web panel (which includes it with `#[path]`). It contains
+//! passwords: only the app user can read the file and the panel never sends them back to the browser.
 
-#![allow(dead_code)] // ciascun programma usa solo una parte delle funzioni
+#![allow(dead_code)] // each program uses only part of the functions
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-// Niente `Debug`: la password non deve finire per sbaglio nei log.
+// No `Debug`: the password must not end up in the logs by mistake.
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
 #[serde(default)]
 pub struct Camera {
     pub id: String,
     pub name: String,
-    /// flusso video H.264, es. rtsp://xxx.xxx.xxx.xxx:554/h264Preview_01_sub
+    /// H.264 video stream, e.g. rtsp://xxx.xxx.xxx.xxx:554/h264Preview_01_sub
     pub stream: String,
-    /// immagine singola JPEG via HTTP (facoltativa); {user} e {password} vengono sostituiti
+    /// single JPEG picture over HTTP (optional); {user} and {password} are replaced
     pub snapshot: String,
     pub user: String,
     pub password: String,
-    /// indirizzo ONVIF con cui è stata configurata (facoltativo): serve solo al pannello
+    /// ONVIF address it was configured with (optional): only the panel needs it
     pub onvif: String,
 }
 
@@ -32,23 +32,23 @@ pub struct Cameras {
 
 impl Camera {
     pub fn check(&self) -> Result<(), String> {
-        let who = if self.name.trim().is_empty() { "telecamera senza nome".to_string() } else { format!("telecamera «{}»", self.name) };
+        let who = if self.name.trim().is_empty() { "camera without a name".to_string() } else { format!("camera «{}»", self.name) };
         if self.id.is_empty() || self.name.trim().is_empty() {
-            return Err(format!("{who}: manca il nome"));
+            return Err(format!("{who}: the name is missing"));
         }
-        for (url, scheme, what) in [(&self.stream, "rtsp://", "l'indirizzo del video"), (&self.snapshot, "http://", "l'indirizzo dell'immagine")] {
+        for (url, scheme, what) in [(&self.stream, "rtsp://", "the video address"), (&self.snapshot, "http://", "the picture address")] {
             if url.is_empty() && scheme == "http://" {
                 continue;
             }
             let Some(rest) = url.strip_prefix(scheme) else {
-                return Err(format!("{who}: {what} deve iniziare con {scheme}"));
+                return Err(format!("{who}: {what} must start with {scheme}"));
             };
             let host = rest.split(['/', '?']).next().unwrap_or("");
             if host.is_empty() || url.contains(|c: char| c.is_whitespace() || c == '\\' || c == '#') {
-                return Err(format!("{who}: {what} non è valido"));
+                return Err(format!("{who}: {what} is not valid"));
             }
             if host.contains('@') {
-                return Err(format!("{who}: utente e password vanno nei loro campi, non nell'indirizzo"));
+                return Err(format!("{who}: user and password go in their own fields, not in the address"));
             }
         }
         Ok(())
@@ -57,7 +57,7 @@ impl Camera {
 
 impl Cameras {
     pub fn parse(text: &str) -> Result<Cameras, String> {
-        let c: Cameras = serde_json::from_str(text).map_err(|e| format!("elenco delle telecamere non leggibile: {e}"))?;
+        let c: Cameras = serde_json::from_str(text).map_err(|e| format!("unreadable camera list: {e}"))?;
         c.check()?;
         Ok(c)
     }
@@ -67,7 +67,7 @@ impl Cameras {
         for c in &self.cameras {
             c.check()?;
             if !ids.insert(&c.id) {
-                return Err(format!("telecamera «{}»: identificativo doppio", c.name));
+                return Err(format!("camera «{}»: duplicate identifier", c.name));
             }
         }
         Ok(())
@@ -78,7 +78,7 @@ impl Cameras {
     }
 }
 
-/// Codifica un testo per usarlo in un indirizzo.
+/// Encodes a text to use it in an address.
 pub fn encode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
@@ -88,16 +88,16 @@ mod tests {
     use super::*;
 
     fn cam(stream: &str, snapshot: &str) -> Camera {
-        Camera { id: "c1".into(), name: "Ingresso".into(), stream: stream.into(), snapshot: snapshot.into(), ..Default::default() }
+        Camera { id: "c1".into(), name: "Entrance".into(), stream: stream.into(), snapshot: snapshot.into(), ..Default::default() }
     }
 
     #[test]
-    fn indirizzi() {
+    fn addresses() {
         assert!(cam("rtsp://xxx.xxx.xxx.xxx:554/sub", "").check().is_ok());
         assert!(cam("rtsp://xxx.xxx.xxx.xxx/sub", "http://xxx.xxx.xxx.xxx/cgi-bin/api.cgi?user={user}").check().is_ok());
         assert!(cam("", "").check().is_err());
         assert!(cam("http://xxx.xxx.xxx.xxx/sub", "").check().is_err());
-        assert!(cam("rtsp://admin:segreta@xxx.xxx.xxx.xxx/sub", "").check().is_err());
+        assert!(cam("rtsp://admin:secret@xxx.xxx.xxx.xxx/sub", "").check().is_err());
         assert!(cam("rtsp://", "").check().is_err());
         assert_eq!(encode("a&b c%é"), "a%26b%20c%25%C3%A9");
     }

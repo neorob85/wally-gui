@@ -1001,30 +1001,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "38e2e59f9899319b8392d162b49e5c1aa92bea310f46378de43eba6e47f5aebb"
 
 [[package]]
-name = "tab3-web"
-version = "0.5.14"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "flate2",
- "futures-util",
- "http-auth",
- "mime_guess",
- "pty-process",
- "roxmltree",
- "rumqttc",
- "rust-embed",
- "serde",
- "serde_json",
- "sha1",
- "sha2 0.11.3",
- "tar",
- "tokio",
- "toml",
- "ureq",
-]
-
-[[package]]
 name = "tar"
 version = "0.4.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1282,6 +1258,30 @@ checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
 dependencies = [
  "same-file",
  "winapi-util",
+]
+
+[[package]]
+name = "wally-web"
+version = "0.6.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "flate2",
+ "futures-util",
+ "http-auth",
+ "mime_guess",
+ "pty-process",
+ "roxmltree",
+ "rumqttc",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.11.3",
+ "tar",
+ "tokio",
+ "toml",
+ "ureq",
 ]
 
 [[package]]

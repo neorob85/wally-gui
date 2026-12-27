@@ -1,7 +1,7 @@
-/* tab3 · pannello di controllo — JavaScript senza dipendenze (a parte xterm.js per il terminale) */
+/* Wally · control panel — JavaScript without dependencies (apart from xterm.js for the terminal) */
 "use strict";
 
-// ====================================================================== utilità
+// ====================================================================== helpers
 
 const ICONS = {
   volume: "M4 9.5h3.5L13 5v14l-5.5-4.5H4zM16.5 9.2a4 4 0 0 1 0 5.6M19.2 6.5a8 8 0 0 1 0 11",
@@ -64,7 +64,7 @@ function icon(name, cls = "") {
   return svg;
 }
 
-/** Crea un elemento: h("div.card#id", {onclick}, figli...) */
+/** Creates an element: h("div.card#id", {onclick}, children...) */
 function h(spec, attrs, ...children) {
   if (attrs == null || typeof attrs !== "object" || attrs instanceof Node || Array.isArray(attrs)) {
     if (attrs != null) children.unshift(attrs);
@@ -94,7 +94,7 @@ function h(spec, attrs, ...children) {
 }
 
 async function api(method, path, body) {
-  const opt = { method, headers: {} };
+  const opt = { method, headers: { "X-Lang": LANG } };
   if (body !== undefined) {
     opt.headers["Content-Type"] = "application/json";
     opt.body = JSON.stringify(body);
@@ -103,11 +103,11 @@ async function api(method, path, body) {
   try {
     res = await fetch("/api" + path, opt);
   } catch (e) {
-    throw new Error("Tablet non raggiungibile");
+    throw new Error(t("Tablet unreachable"));
   }
   let data = null;
-  try { data = await res.json(); } catch (e) { /* risposta vuota */ }
-  if (!res.ok) throw new Error((data && data.error) || `Errore ${res.status}`);
+  try { data = await res.json(); } catch (e) { /* empty reply */ }
+  if (!res.ok) throw new Error((data && data.error) || t("Error {n}", { n: res.status }));
   return data;
 }
 const GET = (p) => api("GET", p);
@@ -119,10 +119,10 @@ function toast(msg, kind = "ok") {
   setTimeout(() => t.remove(), kind === "err" ? 7000 : 3500);
 }
 
-/** Esegue un'azione asincrona mostrando lo stato nel pulsante e un messaggio. */
+/** Runs an asynchronous action showing its state in the button and a message. */
 async function busy(btn, fn, okMsg) {
   const old = btn ? Array.from(btn.childNodes) : null;
-  if (btn) { btn.disabled = true; btn.replaceChildren(h("span.spin"), h("span", "Attendere…")); }
+  if (btn) { btn.disabled = true; btn.replaceChildren(h("span.spin"), h("span", t("Please wait…"))); }
   try {
     const r = await fn();
     if (okMsg) toast(okMsg, "ok");
@@ -155,10 +155,10 @@ function modal({ title, body, actions = [], wide = false, iconName, iconKind = "
   });
 }
 
-function confirmBox(title, text, okLabel = "Conferma", kind = "danger") {
+function confirmBox(title, text, okLabel = t("Confirm"), kind = "danger") {
   return modal({
     title, body: h("div", text), iconName: kind === "danger" ? "alert" : "info", iconKind: kind === "danger" ? "danger" : "",
-    actions: [{ label: "Annulla", value: false }, { label: okLabel, kind, value: true }],
+    actions: [{ label: t("Cancel"), value: false }, { label: okLabel, kind, value: true }],
   }).then((v) => v === true);
 }
 
@@ -166,13 +166,13 @@ const fmtBytes = (b) => {
   if (b == null) return "—";
   const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0;
   while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
-  return (b >= 100 || i === 0 ? b.toFixed(0) : b.toFixed(1)).replace(".", ",") + " " + u[i];
+  return (b >= 100 || i === 0 ? b.toFixed(0) : b.toFixed(1)).replace(".", DEC) + " " + u[i];
 };
-const fmtNum = (n, d = 1) => n == null ? "—" : Number(n).toFixed(d).replace(".", ",");
+const fmtNum = (n, d = 1) => n == null ? "—" : Number(n).toFixed(d).replace(".", DEC);
 function fmtUptime(s) {
   s = Math.floor(s || 0);
   const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), mm = Math.floor((s % 3600) / 60);
-  return (d ? d + " g " : "") + (d || hh ? hh + " h " : "") + mm + " min";
+  return (d ? d + t(" d ") : "") + (d || hh ? hh + " h " : "") + mm + " min";
 }
 function rssiBars(rssi) {
   const v = typeof rssi === "string" ? parseFloat(rssi) : rssi;
@@ -215,25 +215,25 @@ function select(options, value, attrs = {}) {
   return h("select.input", attrs, options.map(([v, label]) => h("option", { value: v, selected: String(v) === String(value) }, label)));
 }
 
-// ====================================================================== struttura e navigazione
+// ====================================================================== layout and navigation
 
 const PAGES = [
-  { group: "Generale" },
-  { id: "overview", title: "Panoramica", icon: "dashboard", sub: "Stato del tablet in tempo reale", render: pageOverview },
-  { id: "network", title: "Rete", icon: "wifi", sub: "Wi-Fi, indirizzo IP e nome", render: pageNetwork },
-  { id: "display", title: "Schermo", icon: "monitor", sub: "Luminosità, spegnimento e rotazione", render: pageDisplay },
-  { id: "audio", title: "Audio", icon: "volume", sub: "Livello dell'altoparlante", render: pageAudio },
-  { id: "composer", title: "Composer", icon: "layers", sub: "Schermate del tablet: elementi, posizioni e collegamenti MQTT", render: pageComposer },
-  { id: "gui", title: "App grafica", icon: "app", sub: "Stato dell'app e broker MQTT", render: pageGui },
-  { group: "Sistema" },
-  { id: "time", title: "Data e ora", icon: "clock", sub: "Fuso orario e sincronizzazione", render: pageTime },
-  { id: "security", title: "Accesso", icon: "shield", sub: "Password e chiavi SSH", render: pageSecurity },
-  { id: "services", title: "Servizi", icon: "server", sub: "Servizi OpenRC", render: pageServices },
-  { id: "logs", title: "Registri", icon: "file", sub: "Log di sistema e applicazioni", render: pageLogs },
-  { group: "Manutenzione" },
-  { id: "update", title: "Aggiornamenti", icon: "update", sub: "Firmware: app grafica e pannello web", render: pageUpdate },
-  { id: "backup", title: "Backup", icon: "archive", sub: "Esporta e ripristina la configurazione", render: pageBackup },
-  { id: "terminal", title: "Terminale", icon: "terminal", sub: "Shell di root sul tablet", render: pageTerminal },
+  { group: t("General") },
+  { id: "overview", title: t("Overview"), icon: "dashboard", sub: t("Live state of the tablet"), render: pageOverview },
+  { id: "network", title: t("Network"), icon: "wifi", sub: t("Wi-Fi, IP address and name"), render: pageNetwork },
+  { id: "display", title: t("Screen"), icon: "monitor", sub: t("Brightness, turning off and rotation"), render: pageDisplay },
+  { id: "audio", title: t("Audio"), icon: "volume", sub: t("Speaker level"), render: pageAudio },
+  { id: "composer", title: t("Composer"), icon: "layers", sub: t("Tablet screens: widgets, positions and MQTT bindings"), render: pageComposer },
+  { id: "gui", title: t("Display app"), icon: "app", sub: t("App state and MQTT broker"), render: pageGui },
+  { group: t("System") },
+  { id: "time", title: t("Date and time"), icon: "clock", sub: t("Time zone and synchronisation"), render: pageTime },
+  { id: "security", title: t("Access"), icon: "shield", sub: t("Passwords and SSH keys"), render: pageSecurity },
+  { id: "services", title: t("Services"), icon: "server", sub: t("OpenRC services"), render: pageServices },
+  { id: "logs", title: t("Logs"), icon: "file", sub: t("System and application logs"), render: pageLogs },
+  { group: t("Maintenance") },
+  { id: "update", title: t("Updates"), icon: "update", sub: t("Firmware: display app and web panel"), render: pageUpdate },
+  { id: "backup", title: t("Backup"), icon: "archive", sub: t("Export and restore the configuration"), render: pageBackup },
+  { id: "terminal", title: t("Terminal"), icon: "terminal", sub: t("Root shell on the tablet"), render: pageTerminal },
 ];
 
 let cleanup = [];
@@ -246,35 +246,44 @@ function buildNav() {
     ? h("div.nav-group", p.group)
     : h("a", { href: "#/" + p.id, "data-id": p.id }, icon(p.icon), h("span", p.title))));
   const reb = document.getElementById("btn-reboot");
-  reb.replaceChildren(icon("reboot"), h("span", "Riavvia"));
+  reb.replaceChildren(icon("reboot"), h("span", t("Restart")));
   reb.onclick = () => powerAction("reboot");
+  reb.title = t("Restart the tablet");
   const off = document.getElementById("btn-poweroff");
-  off.replaceChildren(icon("power"), h("span", "Spegni"));
+  off.replaceChildren(icon("power"), h("span", t("Turn off")));
   off.onclick = () => powerAction("poweroff");
+  off.title = t("Turn the tablet off");
   const menu = document.getElementById("menu-btn");
   menu.replaceChildren(icon("menu"));
   menu.onclick = () => document.getElementById("app").classList.toggle("nav-open");
   document.getElementById("backdrop").onclick = () => document.getElementById("app").classList.remove("nav-open");
+  // interface language: the choice stays in this browser
+  const lang = document.getElementById("lang-select");
+  lang.replaceChildren(...LANGS.map(([v, label]) => h("option", { value: v, selected: v === LANG }, label)));
+  lang.title = t("Language");
+  lang.onchange = () => { localStorage.setItem("wally.lang", lang.value); location.reload(); };
+  document.documentElement.lang = LANG;
+  document.querySelector(".brand-sub").textContent = t("Control panel");
 }
 
 async function powerAction(action) {
   const reboot = action === "reboot";
-  const ok = await confirmBox(reboot ? "Riavviare il tablet?" : "Spegnere il tablet?",
-    reboot ? "Il pannello tornerà disponibile dopo circa un minuto."
-      : "Per riaccenderlo bisognerà premere il tasto di accensione del tablet.",
-    reboot ? "Riavvia" : "Spegni");
+  const ok = await confirmBox(reboot ? t("Restart the tablet?") : t("Turn the tablet off?"),
+    reboot ? t("The panel will be available again in about a minute.")
+      : t("To turn it back on you will have to press the power key of the tablet."),
+    reboot ? t("Restart") : t("Turn off"));
   if (!ok) return;
   try {
     await POST("/power", { action });
-    toast(reboot ? "Riavvio in corso…" : "Spegnimento in corso…", "info");
+    toast(reboot ? t("Restarting…") : t("Turning off…"), "info");
     if (reboot) waitForTablet();
   } catch (e) { toast(e.message, "err"); }
 }
 
-/** Attende che il tablet torni raggiungibile e ricarica la pagina. */
+/** Waits until the tablet is reachable again and reloads the page. */
 function waitForTablet(expectVersion) {
-  const box = h("div", h("div.row", h("span.spin", { style: { color: "var(--accent)" } }), h("span", "In attesa che il tablet torni disponibile…")));
-  const back = h("div.modal-back", h("div.modal", h("div.modal-head", h("h3", "Attendere")), h("div.modal-body", box)));
+  const box = h("div", h("div.row", h("span.spin", { style: { color: "var(--accent)" } }), h("span", t("Waiting for the tablet to be available again…"))));
+  const back = h("div.modal-back", h("div.modal", h("div.modal-head", h("h3", t("Please wait"))), h("div.modal-body", box)));
   document.getElementById("modal-root").appendChild(back);
   let tries = 0;
   setTimeout(function poll() {
@@ -297,32 +306,32 @@ function route() {
   document.getElementById("app").classList.remove("nav-open");
   const root = document.getElementById("page");
   root.replaceChildren(h("div.grid.cols-3", [1, 2, 3].map(() => h("div.card", h("div.card-body", h("div.skeleton", { style: { width: "60%" } }), h("div.skeleton.mt"), h("div.skeleton.mt", { style: { width: "80%" } }))))));
-  document.title = `${page.title} · tab3`;
+  document.title = `${page.title} · Wally`;
   Promise.resolve(page.render(root)).catch((e) => {
-    root.replaceChildren(h("div.alert.danger", icon("alert"), h("div", h("b", "Impossibile caricare la pagina. "), e.message)));
+    root.replaceChildren(h("div.alert.danger", icon("alert"), h("div", h("b", t("Cannot load the page. ")), e.message)));
   });
 }
 
-// pillole in alto (aggiornate ogni 10 s)
+// pills at the top (updated every 10 s)
 async function refreshPills() {
   try {
     const s = await GET("/status");
-    document.getElementById("brand-name").textContent = s.hostname || "tab3";
+    document.getElementById("brand-name").textContent = s.hostname || "Wally";
     document.getElementById("foot-version").textContent = `Firmware ${s.firmware}`;
     const b = s.battery || {};
     const pills = [
       h("span.pill", h("span.dot." + (s.gui.running ? (s.gui.connected ? "ok" : "warn") : "danger")),
-        s.gui.running ? (s.gui.connected ? "MQTT connesso" : "MQTT non connesso") : "App ferma"),
+        s.gui.running ? (s.gui.connected ? t("MQTT connected") : t("MQTT not connected")) : t("App stopped")),
       b.capacity != null ? h("span.pill", icon(b.status === "Charging" ? "bolt" : "battery"), `${b.capacity}%`) : null,
-      s.wifi.ssid ? h("span.pill", rssiBars(s.wifi.rssi), s.wifi.ssid) : h("span.pill", h("span.dot.danger"), "Wi-Fi scollegato"),
+      s.wifi.ssid ? h("span.pill", rssiBars(s.wifi.rssi), s.wifi.ssid) : h("span.pill", h("span.dot.danger"), t("Wi-Fi disconnected")),
     ];
     document.getElementById("topbar-pills").replaceChildren(...pills.filter(Boolean));
   } catch (e) {
-    document.getElementById("topbar-pills").replaceChildren(h("span.pill", h("span.dot.danger"), "Tablet non raggiungibile"));
+    document.getElementById("topbar-pills").replaceChildren(h("span.pill", h("span.dot.danger"), t("Tablet unreachable")));
   }
 }
 
-// ====================================================================== Panoramica
+// ====================================================================== Overview
 
 async function pageOverview(root) {
   const render = (s) => {
@@ -339,98 +348,98 @@ async function pageOverview(root) {
     root.replaceChildren(h("div.stack",
       h("div.card.hero",
         h("div.hero-device", icon("tablet")),
-        h("div", h("h2", s.hostname), h("div.meta", `${s.model || "Samsung SM-T310"} · ${s.os} · kernel ${s.kernel}`)),
+        h("div", h("h2", s.hostname), h("div.meta", `${s.model || "—"} · ${s.os} · kernel ${s.kernel}`)),
         h("div.actions",
-          h("button.btn", { onclick: (e) => busy(e.currentTarget, () => POST("/gui/restart"), "App grafica riavviata") }, icon("refresh"), "Riavvia app"),
-          h("button.btn", { onclick: () => powerAction("reboot") }, icon("reboot"), "Riavvia"),
-          h("button.btn.ghost-danger", { onclick: () => powerAction("poweroff") }, icon("power"), "Spegni"))),
+          h("button.btn", { onclick: (e) => busy(e.currentTarget, () => POST("/gui/restart"), t("Display app restarted")) }, icon("refresh"), t("Restart app")),
+          h("button.btn", { onclick: () => powerAction("reboot") }, icon("reboot"), t("Restart")),
+          h("button.btn.ghost-danger", { onclick: () => powerAction("poweroff") }, icon("power"), t("Turn off")))),
       h("div.grid.cols-4",
-        stat("cpu", "Processore", fmtNum(s.cpu, 0), "%", `Carico ${s.load.map((l) => fmtNum(l, 2)).join(" · ")} · ${s.cpus} core`, s.cpu, level(s.cpu)),
-        stat("memory", "Memoria", fmtBytes(memUsed), "", `su ${fmtBytes(s.mem.total)} · swap ${fmtBytes(s.swap.total - s.swap.free)}`, memPct, level(memPct)),
-        stat("disk", "Spazio", fmtBytes(s.disk && s.disk.used), "", `liberi ${fmtBytes(s.disk && s.disk.free)} su ${fmtBytes(s.disk && s.disk.total)}`, diskPct, level(diskPct, 80, 95)),
-        stat(charging ? "bolt" : "battery", "Batteria", b.capacity == null ? "—" : b.capacity, b.capacity == null ? "" : "%",
-          `${{ Charging: "In carica", Discharging: "In uso", Full: "Carica", "Not charging": "Non in carica" }[b.status] || b.status || ""}${b.voltage ? " · " + fmtNum(b.voltage, 2) + " V" : ""}${b.temp != null ? " · " + fmtNum(b.temp) + " °C" : ""}`,
+        stat("cpu", t("Processor"), fmtNum(s.cpu, 0), "%", t("Load {load} · {n} cores", { load: s.load.map((l) => fmtNum(l, 2)).join(" · "), n: s.cpus }), s.cpu, level(s.cpu)),
+        stat("memory", t("Memory"), fmtBytes(memUsed), "", t("of {total} · swap {swap}", { total: fmtBytes(s.mem.total), swap: fmtBytes(s.swap.total - s.swap.free) }), memPct, level(memPct)),
+        stat("disk", t("Storage"), fmtBytes(s.disk && s.disk.used), "", t("{free} free of {total}", { free: fmtBytes(s.disk && s.disk.free), total: fmtBytes(s.disk && s.disk.total) }), diskPct, level(diskPct, 80, 95)),
+        stat(charging ? "bolt" : "battery", t("Battery"), b.capacity == null ? "—" : b.capacity, b.capacity == null ? "" : "%",
+          `${{ Charging: t("Charging"), Discharging: t("In use"), Full: t("Charged"), "Not charging": t("Not charging") }[b.status] || b.status || ""}${b.voltage ? " · " + fmtNum(b.voltage, 2) + " V" : ""}${b.temp != null ? " · " + fmtNum(b.temp) + " °C" : ""}`,
           b.capacity, batLevel, batLevel === "ok" ? "ok" : batLevel)),
       h("div.grid.cols-3",
-        card({ title: "Rete", iconName: "wifi", sub: s.wifi.ssid ? "Connesso" : "Non connesso", iconKind: s.wifi.ssid ? "ok" : "danger" },
+        card({ title: t("Network"), iconName: "wifi", sub: s.wifi.ssid ? t("Connected") : t("Not connected"), iconKind: s.wifi.ssid ? "ok" : "danger" },
           h("dl.kv",
-            h("dt", "Rete Wi-Fi"), h("dd", s.wifi.ssid || "—"),
-            h("dt", "Indirizzo IP"), h("dd.mono", s.wifi.ip || "—"),
-            h("dt", "Segnale"), h("dd", s.wifi.rssi ? h("span.row", rssiBars(s.wifi.rssi), s.wifi.rssi) : "—"))),
-        card({ title: "App grafica", iconName: "app", sub: s.gui.running ? "In esecuzione" : "Ferma", iconKind: s.gui.running ? (s.gui.connected ? "ok" : "warn") : "danger" },
+            h("dt", t("Wi-Fi network")), h("dd", s.wifi.ssid || "—"),
+            h("dt", t("IP address")), h("dd.mono", s.wifi.ip || "—"),
+            h("dt", t("Signal")), h("dd", s.wifi.rssi ? h("span.row", rssiBars(s.wifi.rssi), s.wifi.rssi) : "—"))),
+        card({ title: t("Display app"), iconName: "app", sub: s.gui.running ? t("Running") : t("Stopped"), iconKind: s.gui.running ? (s.gui.connected ? "ok" : "warn") : "danger" },
           h("dl.kv",
-            h("dt", "MQTT"), h("dd", s.gui.connected ? h("span.badge.ok", "connesso") : h("span.badge.danger", "non connesso")),
+            h("dt", "MQTT"), h("dd", s.gui.connected ? h("span.badge.ok", t("connected")) : h("span.badge.danger", t("not connected"))),
             h("dt", "Broker"), h("dd.mono", s.gui.broker || "—"),
-            h("dt", "Elementi"), h("dd", s.gui.widgets ?? "—"))),
-        card({ title: "Sistema", iconName: "info" },
+            h("dt", t("Widgets")), h("dd", s.gui.widgets ?? "—"))),
+        card({ title: t("System"), iconName: "info" },
           h("dl.kv",
             h("dt", "Firmware"), h("dd", s.firmware),
-            h("dt", "Acceso da"), h("dd", fmtUptime(s.uptime)),
-            h("dt", "Ora del tablet"), h("dd", s.now),
-            h("dt", "Temperatura CPU"), h("dd", s.cpu_temp != null ? fmtNum(s.cpu_temp) + " °C" : "—"))))));
+            h("dt", t("Up for")), h("dd", fmtUptime(s.uptime)),
+            h("dt", t("Tablet time")), h("dd", s.now),
+            h("dt", t("CPU temperature")), h("dd", s.cpu_temp != null ? fmtNum(s.cpu_temp) + " °C" : "—"))))));
   };
   render(await GET("/status"));
-  every(5000, async () => { try { render(await GET("/status")); } catch (e) { /* riprova */ } });
+  every(5000, async () => { try { render(await GET("/status")); } catch (e) { /* try again */ } });
 }
 
-// ====================================================================== Rete
+// ====================================================================== Network
 
 async function pageNetwork(root) {
   const [w, ip, hn] = await Promise.all([GET("/wifi"), GET("/network/ip"), GET("/hostname")]);
 
-  // --- connessione attuale
-  const current = card({ title: "Connessione Wi-Fi", iconName: "wifi", iconKind: w.ssid ? "ok" : "danger", sub: w.ssid ? `Connesso a ${w.ssid}` : "Non connesso" },
+  // --- current connection
+  const current = card({ title: t("Wi-Fi connection"), iconName: "wifi", iconKind: w.ssid ? "ok" : "danger", sub: w.ssid ? t("Connected to {ssid}", { ssid: w.ssid }) : t("Not connected") },
     h("dl.kv",
-      h("dt", "Stato"), h("dd", w.state === "connected" ? h("span.badge.ok", "connesso") : h("span.badge.warn", w.state || "—")),
-      h("dt", "Rete"), h("dd", w.ssid || "—"),
-      h("dt", "Indirizzo IP"), h("dd.mono", w.ip ? `${w.ip}/${w.prefix}` : "—"),
+      h("dt", t("State")), h("dd", w.state === "connected" ? h("span.badge.ok", t("connected")) : h("span.badge.warn", w.state || "—")),
+      h("dt", t("Network")), h("dd", w.ssid || "—"),
+      h("dt", t("IP address")), h("dd.mono", w.ip ? `${w.ip}/${w.prefix}` : "—"),
       h("dt", "Gateway"), h("dd.mono", w.gateway || "—"),
       h("dt", "DNS"), h("dd.mono", (w.dns || []).join(", ") || "—"),
-      h("dt", "Segnale"), h("dd", w.rssi ? h("span.row", rssiBars(w.rssi), w.rssi) : "—"),
-      h("dt", "Frequenza"), h("dd", w.frequency ? `${(w.frequency / 1000).toFixed(1).replace(".", ",")} GHz · canale ${w.channel}` : "—"),
-      h("dt", "Sicurezza"), h("dd", w.security || "—"),
-      h("dt", "Velocità"), h("dd", w.bitrate ? `${Math.round(parseInt(w.bitrate) / 1000)} Mbit/s` : "—"),
+      h("dt", t("Signal")), h("dd", w.rssi ? h("span.row", rssiBars(w.rssi), w.rssi) : "—"),
+      h("dt", t("Frequency")), h("dd", w.frequency ? t("{f} GHz · channel {c}", { f: (w.frequency / 1000).toFixed(1).replace(".", DEC), c: w.channel }) : "—"),
+      h("dt", t("Security")), h("dd", w.security || "—"),
+      h("dt", t("Speed")), h("dd", w.bitrate ? `${Math.round(parseInt(w.bitrate) / 1000)} Mbit/s` : "—"),
       h("dt", "MAC"), h("dd.mono", w.mac || "—")));
 
-  // --- reti disponibili
-  const scanList = h("div.list", h("div.empty", "Premi «Cerca reti» per vedere le reti disponibili."));
-  const scanBtn = h("button.btn.sm", { onclick: () => doScan() }, icon("search"), "Cerca reti");
+  // --- available networks
+  const scanList = h("div.list", h("div.empty", t("Press «Search networks» to see the available networks.")));
+  const scanBtn = h("button.btn.sm", { onclick: () => doScan() }, icon("search"), t("Search networks"));
   async function doScan() {
     const r = await busy(scanBtn, () => POST("/wifi/scan"));
     const nets = r.networks.sort((a, b) => (b.rssi ?? -100) - (a.rssi ?? -100));
     scanList.replaceChildren(...(nets.length ? nets.map((n) => h("div.list-item",
       rssiBars(n.rssi),
-      h("div.grow", h("div.title", n.ssid), h("div.sub", `${n.security === "open" ? "Aperta" : n.security.toUpperCase()} · ${n.rssi != null ? n.rssi + " dBm" : ""}`)),
-      n.connected ? h("span.badge.ok", "connessa") : n.known ? h("span.badge.accent", "salvata") : null,
-      n.connected ? null : h("button.btn.sm", { onclick: () => connectTo(n) }, "Connetti"))) : [h("div.empty", "Nessuna rete trovata")]));
+      h("div.grow", h("div.title", n.ssid), h("div.sub", `${n.security === "open" ? t("Open") : n.security.toUpperCase()} · ${n.rssi != null ? n.rssi + " dBm" : ""}`)),
+      n.connected ? h("span.badge.ok", t("f|connected")) : n.known ? h("span.badge.accent", t("saved")) : null,
+      n.connected ? null : h("button.btn.sm", { onclick: () => connectTo(n) }, t("Connect")))) : [h("div.empty", t("No network found"))]));
   }
   async function connectTo(n) {
     let pass = "";
     if (n.security !== "open" && !n.known) {
-      const pw = input({ type: "password", placeholder: "Password della rete", autocomplete: "off" });
+      const pw = input({ type: "password", placeholder: t("Network password"), autocomplete: "off" });
       const res = await modal({
-        title: `Connetti a «${n.ssid}»`, iconName: "wifi",
-        body: h("div.form", field("Password", pw), h("div.alert.warn", icon("alert"), h("div", "Se il tablet cambia rete, questa pagina non sarà più raggiungibile a questo indirizzo."))),
-        actions: [{ label: "Annulla", value: null }, { label: "Connetti", kind: "primary", onclick: () => pw.value.length >= 8 ? pw.value : (toast("La password deve avere almeno 8 caratteri", "err"), false) }],
+        title: t("Connect to «{ssid}»", { ssid: n.ssid }), iconName: "wifi",
+        body: h("div.form", field("Password", pw), h("div.alert.warn", icon("alert"), h("div", t("If the tablet changes network, this page will no longer be reachable at this address.")))),
+        actions: [{ label: t("Cancel"), value: null }, { label: t("Connect"), kind: "primary", onclick: () => pw.value.length >= 8 ? pw.value : (toast(t("The password must have at least 8 characters"), "err"), false) }],
       });
       if (!res) return;
       pass = res;
-    } else if (!(await confirmBox(`Connettere a «${n.ssid}»?`, "Se il tablet cambia rete, questa pagina non sarà più raggiungibile a questo indirizzo.", "Connetti", "primary"))) return;
-    try { await POST("/wifi/connect", { ssid: n.ssid, passphrase: pass }); toast("Connessione in corso…", "info"); } catch (e) { toast(e.message, "err"); }
+    } else if (!(await confirmBox(t("Connect to «{ssid}»?", { ssid: n.ssid }), t("If the tablet changes network, this page will no longer be reachable at this address."), t("Connect"), "primary"))) return;
+    try { await POST("/wifi/connect", { ssid: n.ssid, passphrase: pass }); toast(t("Connecting…"), "info"); } catch (e) { toast(e.message, "err"); }
   }
 
-  // --- reti salvate
-  const known = card({ title: "Reti salvate", iconName: "key", sub: "Il tablet si collega da solo a queste reti" },
+  // --- saved networks
+  const known = card({ title: t("Saved networks"), iconName: "key", sub: t("The tablet connects to these networks by itself") },
     h("div.list", (w.known || []).length ? w.known.map((k) => h("div.list-item",
-      h("div.grow", h("div.title", k.name), h("div.sub", `${k.security}${k.last ? " · ultima connessione " + k.last : ""}`)),
-      k.name === w.ssid ? h("span.badge.ok", "in uso") : null,
+      h("div.grow", h("div.title", k.name), h("div.sub", `${k.security}${k.last ? t(" · last connection {when}", { when: k.last }) : ""}`)),
+      k.name === w.ssid ? h("span.badge.ok", t("in use")) : null,
       h("button.btn.sm.ghost-danger", { onclick: async (e) => {
-        if (!(await confirmBox(`Dimenticare «${k.name}»?`, k.name === w.ssid ? "È la rete in uso: il tablet si scollegherà e questa pagina non sarà più raggiungibile." : "Il tablet non si collegherà più da solo a questa rete.", "Dimentica"))) return;
-        await busy(e.target.closest("button"), () => POST("/wifi/forget", { ssid: k.name }), "Rete dimenticata");
+        if (!(await confirmBox(t("Forget «{name}»?", { name: k.name }), k.name === w.ssid ? t("It is the network in use: the tablet will disconnect and this page will no longer be reachable.") : t("The tablet will no longer connect to this network by itself."), t("Forget")))) return;
+        await busy(e.target.closest("button"), () => POST("/wifi/forget", { ssid: k.name }), t("Network forgotten"));
         route();
-      } }, icon("trash"), "Dimentica"))) : h("div.empty", "Nessuna rete salvata")));
+      } }, icon("trash"), t("Forget")))) : h("div.empty", t("No saved network"))));
 
-  // --- indirizzo IP
+  // --- IP address
   let mode = ip.mode;
   const fAddr = input({ value: ip.address || "", placeholder: "xxx.xxx.xxx.xxx" });
   const fMask = input({ value: ip.netmask || "255.255.255.0" });
@@ -439,45 +448,45 @@ async function pageNetwork(root) {
   const setMode = (m) => { mode = m; [fAddr, fMask, fGw].forEach((f) => f.disabled = m !== "static"); };
   setMode(mode);
   const ipCard = card({
-    title: "Indirizzo IP", iconName: "globe", sub: ip.ssid ? `Impostazioni per la rete «${ip.ssid}»` : "Nessuna rete connessa",
-    foot: [h("span.hint", "Dopo il salvataggio il tablet si riconnette."),
+    title: t("IP address"), iconName: "globe", sub: ip.ssid ? t("Settings for the network «{ssid}»", { ssid: ip.ssid }) : t("No network connected"),
+    foot: [h("span.hint", t("After saving, the tablet reconnects.")),
       h("button.btn.primary", { onclick: async (e) => {
-        const msg = mode === "static" ? `Il tablet userà l'indirizzo ${fAddr.value}. Se è diverso da quello attuale, apri il pannello al nuovo indirizzo: http://${fAddr.value}/` : "Il tablet chiederà l'indirizzo al router (DHCP): potrebbe cambiare.";
-        if (!(await confirmBox("Applicare le impostazioni di rete?", msg, "Applica", "primary"))) return;
-        await busy(e.currentTarget, () => POST("/network/ip", { mode, address: fAddr.value.trim(), netmask: fMask.value.trim(), gateway: fGw.value.trim(), dns: fDns.value }), "Impostazioni applicate: riconnessione in corso");
-      } }, "Applica")],
+        const msg = mode === "static" ? t("The tablet will use the address {a}. If it is different from the current one, open the panel at the new address: http://{a}/", { a: fAddr.value }) : t("The tablet will ask the router for its address (DHCP): it may change.");
+        if (!(await confirmBox(t("Apply the network settings?"), msg, t("Apply"), "primary"))) return;
+        await busy(e.currentTarget, () => POST("/network/ip", { mode, address: fAddr.value.trim(), netmask: fMask.value.trim(), gateway: fGw.value.trim(), dns: fDns.value }), t("Settings applied: reconnecting"));
+      } }, t("Apply"))],
   },
   h("div.form",
-    field("Modalità", segmented([["dhcp", "Automatico (DHCP)"], ["static", "Statico"]], mode, setMode)),
-    h("div.form.cols-2", field("Indirizzo", fAddr), field("Maschera di rete", fMask), field("Gateway", fGw), field("Server DNS", fDns, "Separati da virgola"))));
+    field(t("Mode"), segmented([["dhcp", t("Automatic (DHCP)")], ["static", t("Static")]], mode, setMode)),
+    h("div.form.cols-2", field(t("Address"), fAddr), field(t("Netmask"), fMask), field("Gateway", fGw), field(t("DNS servers"), fDns, t("Separated by commas")))));
 
-  // --- nome
+  // --- name
   const fHost = input({ value: hn.hostname });
   const hostCard = card({
-    title: "Nome del dispositivo", iconName: "tag", sub: "Nome con cui il tablet si presenta in rete",
-    foot: [h("button.btn.primary", { onclick: (e) => busy(e.currentTarget, () => POST("/hostname", { hostname: fHost.value }), "Nome aggiornato").then(refreshPills) }, "Salva")],
-  }, field("Nome host", fHost, "Solo lettere minuscole, numeri e trattini"));
+    title: t("Device name"), iconName: "tag", sub: t("Name the tablet uses on the network"),
+    foot: [h("button.btn.primary", { onclick: (e) => busy(e.currentTarget, () => POST("/hostname", { hostname: fHost.value }), t("Name updated")).then(refreshPills) }, t("Save"))],
+  }, field(t("Host name"), fHost, t("Only lowercase letters, digits and hyphens")));
 
   root.replaceChildren(h("div.grid.cols-2",
     current,
-    card({ title: "Reti disponibili", iconName: "search", actions: scanBtn }, scanList),
+    card({ title: t("Available networks"), iconName: "search", actions: scanBtn }, scanList),
     ipCard, h("div.stack", known, hostCard)));
 }
 
-// ====================================================================== configurazione dell'app (condivisa)
+// ====================================================================== app configuration (shared)
 
 async function loadGuiConfig() {
   const r = await GET("/gui/config");
   const c = r.config || {};
-  c.mqtt = Object.assign({ host: "", port: 1883, username: "", password: "", client_id: "tab3-gui", discovery_prefix: "homeassistant" }, c.mqtt);
+  c.mqtt = Object.assign({ host: "", port: 1883, username: "", password: "", client_id: "wally-gui", discovery_prefix: "homeassistant" }, c.mqtt);
   c.ui = Object.assign({ confirm_devices: ["EE_", "HK-"], hide_devices: [], hidden_entities: [], names: {}, tabs_mode: "area", tabs: [], show_other: true }, c.ui);
   c.display = Object.assign({ brightness: 160, auto_brightness: false, auto_min: 20, auto_max: 255, light_dark: 5, light_bright: 300, screen_off_secs: 120, rotation: 0, renderer: "auto" }, c.display);
   c.audio = Object.assign({ gain_db: 12 }, c.audio);
   return c;
 }
 
-// Salvataggi che l'app applica da sola, senza riavvio: uno alla volta e partendo dalla
-// configurazione attuale, per non annullare modifiche fatte altrove.
+// Saves that the app applies by itself, without restarting: one at a time and starting from
+// the current configuration, so as not to undo changes made elsewhere.
 let hotQueue = Promise.resolve();
 function hotSave(change, msg) {
   hotQueue = hotQueue.then(async () => {
@@ -488,7 +497,7 @@ function hotSave(change, msg) {
   }).catch((e) => toast(e.message, "err"));
 }
 
-// ====================================================================== Schermo
+// ====================================================================== Screen
 
 async function pageDisplay(root) {
   const [cfg, d] = await Promise.all([loadGuiConfig(), GET("/display")]);
@@ -499,28 +508,28 @@ async function pageDisplay(root) {
   const preview = (v) => {
     clearTimeout(timer);
     timer = setTimeout(() => POST("/display", { brightness: v }).then((r) => {
-      if (r.off && !told) { told = true; toast("Lo schermo del tablet è spento: toccalo per vedere l'anteprima", "info"); }
+      if (r.off && !told) { told = true; toast(t("The tablet screen is off: touch it to see the preview"), "info"); }
     }).catch(() => {}), 120);
   };
   const D = cfg.display;
-  // le regolazioni della luminosità si salvano subito; l'anteprima in sospeso non deve arrivare dopo
+  // brightness settings are saved at once; the pending preview must not arrive afterwards
   const KEYS = ["brightness", "auto_brightness", "auto_min", "auto_max", "light_dark", "light_bright"];
-  const keep = () => { clearTimeout(timer); const v = Object.fromEntries(KEYS.map((k) => [k, D[k]])); hotSave((c) => Object.assign(c.display, v), "Luminosità salvata"); };
+  const keep = () => { clearTimeout(timer); const v = Object.fromEntries(KEYS.map((k) => [k, D[k]])); hotSave((c) => Object.assign(c.display, v), t("Brightness saved")); };
   const slider = h("input", { type: "range", min: 5, max, value: D.brightness, onchange: keep, oninput: (e) => {
     D.brightness = +e.target.value;
     label.textContent = pct(D.brightness) + "%";
     preview(D.brightness);
   } });
-  const ends = h("div.row.muted", h("span", "Minima"), h("span.spacer"), h("span", "Massima"));
+  const ends = h("div.row.muted", h("span", t("f|Minimum")), h("span.spacer"), h("span", t("f|Maximum")));
   const manual = h("div.form", slider, ends);
 
-  // --- luminosità automatica
+  // --- automatic brightness
   const limit = (key, other, sign) => {
     const val = h("span.badge", pct(D[key]) + "%");
     const show = (k, v) => { D[k] = v; limits[k].val.textContent = pct(v) + "%"; limits[k].el.value = v; };
     const el = h("input", { type: "range", min: 5, max, value: D[key], onchange: keep, oninput: (e) => {
       show(key, +e.target.value);
-      if (sign * (D[key] - D[other]) > 0) show(other, D[key]); // il minimo non supera mai il massimo
+      if (sign * (D[key] - D[other]) > 0) show(other, D[key]); // the minimum never exceeds the maximum
       preview(D[key]);
     } });
     return { el, val };
@@ -533,162 +542,162 @@ async function pageDisplay(root) {
       const next = Object.assign({}, D, { [key]: v });
       if (!(v >= 0) || next.light_dark >= next.light_bright) {
         el.value = D[key];
-        return toast("Il valore di «Piena luce» deve essere più alto di quello di «Buio»", "err");
+        return toast(t("The «Full light» value must be higher than the «Dark» one"), "err");
       }
       D[key] = v; el.value = v; keep();
     };
-    return h("div.stack", { style: { gap: "8px" } }, el, h("button.btn", { type: "button", onclick: () => light == null ? toast("Il sensore non risponde", "err") : set(Math.round(light)) }, "Usa la luce di adesso"));
+    return h("div.stack", { style: { gap: "8px" } }, el, h("button.btn", { type: "button", onclick: () => light == null ? toast(t("The sensor does not answer"), "err") : set(Math.round(light)) }, t("Use the light of right now")));
   };
   const now = h("span.badge.accent", light ?? "—");
   const autoBox = h("div.form",
-    field("Luce nella stanza adesso", h("div", now), "Numero grezzo del sensore, non lux: più è alto, più c'è luce"),
-    field(h("span", "Luminosità al buio ", limits.auto_min.val), limits.auto_min.el),
-    field(h("span", "Luminosità in piena luce ", limits.auto_max.val), limits.auto_max.el),
+    field(t("Light in the room now"), h("div", now), t("Raw number of the sensor, not lux: the higher, the more light")),
+    field(h("span", t("Brightness in the dark "), limits.auto_min.val), limits.auto_min.el),
+    field(h("span", t("Brightness in full light "), limits.auto_max.val), limits.auto_max.el),
     h("div.form.cols-2",
-      field("Buio: luce fino a", reference("light_dark")),
-      field("Piena luce: da", reference("light_bright"))),
-    h("div.hint", "Per tararla: di sera, con la stanza come la tieni al buio, premi «Usa la luce di adesso» sotto «Buio»; di giorno fai lo stesso sotto «Piena luce». Tra i due valori la luminosità cambia gradualmente, ignorando le ombre di passaggio."));
+      field(t("Dark: light up to"), reference("light_dark")),
+      field(t("Full light: from"), reference("light_bright"))),
+    h("div.hint", t("To calibrate it: in the evening, with the room as you keep it in the dark, press «Use the light of right now» under «Dark»; in daytime do the same under «Full light». Between the two values the brightness changes gradually, ignoring passing shadows.")));
   const nowOn = h("dd"), nowValue = h("dd");
   const showNow = (s) => {
     light = s.light;
     now.textContent = light ?? "—";
-    nowOn.replaceChildren(s.on ? h("span.badge.ok", "accesa") : h("span.badge", "spenta"));
+    nowOn.replaceChildren(s.on ? h("span.badge.ok", t("on")) : h("span.badge", t("off")));
     nowValue.textContent = `${s.brightness ?? "—"} / ${max}`;
-    if (D.auto_brightness) label.textContent = s.on ? pct(s.brightness) + "%" : "schermo spento";
+    if (D.auto_brightness) label.textContent = s.on ? pct(s.brightness) + "%" : t("screen off");
   };
   const showMode = () => {
     manual.style.display = D.auto_brightness ? "none" : "";
     autoBox.style.display = D.auto_brightness ? "" : "none";
     label.textContent = pct(D.brightness) + "%";
   };
-  const autoToggle = toggle(D.auto_brightness, "Regola da sola con il sensore di luce", (v) => { D.auto_brightness = v; showMode(); keep(); });
+  const autoToggle = toggle(D.auto_brightness, t("Adjust by itself with the light sensor"), (v) => { D.auto_brightness = v; showMode(); keep(); });
   showMode();
   showNow(d);
   every(1000, () => GET("/display").then(showNow).catch(() => {}));
-  const off = select([[0, "Mai"], [30, "30 secondi"], [60, "1 minuto"], [120, "2 minuti"], [300, "5 minuti"], [600, "10 minuti"], [1800, "30 minuti"], [3600, "1 ora"]],
+  const off = select([[0, t("Never")], [30, t("30 seconds")], [60, t("1 minute")], [120, t("2 minutes")], [300, t("5 minutes")], [600, t("10 minutes")], [1800, t("30 minutes")], [3600, t("1 hour")]],
     cfg.display.screen_off_secs, { onchange: (e) => cfg.display.screen_off_secs = +e.target.value });
   const rot = segmented([[0, "0°"], [90, "90°"], [180, "180°"], [270, "270°"]], cfg.display.rotation, (v) => cfg.display.rotation = v);
-  const rend = segmented([["auto", "GPU (accelerazione hardware)"], ["software", "Solo CPU"]], cfg.display.renderer, (v) => cfg.display.renderer = v);
+  const rend = segmented([["auto", t("GPU (hardware acceleration)")], ["software", t("CPU only")]], cfg.display.renderer, (v) => cfg.display.renderer = v);
   const gui = await GET("/gui/state");
   const active = ((gui.state || {}).renderer) || "—";
 
   root.replaceChildren(h("div.grid.cols-2",
-    card({ title: "Luminosità", iconName: "sun", actions: label, sub: "Si applica subito, senza riavviare l'app" },
+    card({ title: t("Brightness"), iconName: "sun", actions: label, sub: t("Applied at once, without restarting the app") },
       h("div.form", d.light != null || D.auto_brightness ? autoToggle : null, manual, autoBox)),
-    card({ title: "Spegnimento automatico", iconName: "power", sub: "Lo schermo si spegne quando non viene toccato" },
-      h("div.form", field("Spegni lo schermo dopo", off),
-        h("div.alert.info", icon("info"), h("div", "Lo schermo si riaccende toccandolo (il primo tocco non attiva comandi) o premendo il tasto di accensione, che serve anche a spegnerlo subito.")))),
-    card({ title: "Rotazione", iconName: "rotate", sub: "Orientamento dell'interfaccia" },
-      h("div.form", rot, h("div.hint", "0° = verticale con il tasto Home in basso. A 90° e 270° l'interfaccia diventa orizzontale."))),
-    card({ title: "Disegno dell'interfaccia", iconName: "cpu", sub: "Chi disegna lo schermo dell'app" },
+    card({ title: t("Automatic turn-off"), iconName: "power", sub: t("The screen turns off when it is not touched") },
+      h("div.form", field(t("Turn the screen off after"), off),
+        h("div.alert.info", icon("info"), h("div", t("The screen turns back on when touched (the first touch does not trigger commands) or with the power key, which also turns it off at once."))))),
+    card({ title: t("Rotation"), iconName: "rotate", sub: t("Orientation of the interface") },
+      h("div.form", rot, h("div.hint", t("0° = the tablet's natural orientation. At 90° and 270° a portrait screen becomes landscape and vice versa.")))),
+    card({ title: t("Interface drawing"), iconName: "cpu", sub: t("What draws the screen of the app") },
       h("div.form", rend,
-        h("dl.kv", h("dt", "In uso ora"), h("dd", h("span.badge" + (active === "GPU" ? ".ok" : ""), active))),
-        h("div.hint", "GPU: Mali-400 con OpenGL ES 2.0 (driver lima); se non parte, l'app passa da sola al disegno con la CPU."))),
-    card({ title: "Schermo", iconName: "monitor" },
-      h("dl.kv", h("dt", "Risoluzione"), h("dd", (gui.state || {}).screen ? `${gui.state.screen.width} × ${gui.state.screen.height}` : "—"), h("dt", "Retroilluminazione"), nowOn,
-        h("dt", "Valore attuale"), nowValue)),
+        h("dl.kv", h("dt", t("In use now")), h("dd", h("span.badge" + (active === "GPU" ? ".ok" : ""), active))),
+        h("div.hint", t("GPU: OpenGL ES 2.0 (for example Mali-400 with the lima driver); if it does not start, the app switches to drawing with the CPU by itself.")))),
+    card({ title: t("Screen"), iconName: "monitor" },
+      h("dl.kv", h("dt", t("Resolution")), h("dd", (gui.state || {}).screen ? `${gui.state.screen.width} × ${gui.state.screen.height}` : "—"), h("dt", t("Backlight")), nowOn,
+        h("dt", t("Current value")), nowValue)),
     h("div.span-all", h("div.row", h("span.spacer"),
-      h("button.btn.primary", { onclick: (e) => busy(e.currentTarget, () => POST("/gui/config", { config: cfg }), "Impostazioni salvate: app riavviata") }, icon("check"), "Salva e riavvia l'app")))));
+      h("button.btn.primary", { onclick: (e) => busy(e.currentTarget, () => POST("/gui/config", { config: cfg }), t("Settings saved: app restarted")) }, icon("check"), t("Save and restart the app"))))));
 }
 
 // ====================================================================== Audio
 
 async function pageAudio(root) {
   const cfg = await loadGuiConfig();
-  const text = (db) => db ? `+${db} dB (${(10 ** (db / 20)).toFixed(1).replace(".", ",")}×)` : "0 dB (nessuno)";
+  const text = (db) => db ? `+${db} dB (${(10 ** (db / 20)).toFixed(1).replace(".", DEC)}×)` : t("0 dB (none)");
   const label = h("span.badge.accent", text(cfg.audio.gain_db));
-  const save = (db) => hotSave((c) => { c.audio.gain_db = db; }, "Guadagno salvato"); // al rilascio del cursore
+  const save = (db) => hotSave((c) => { c.audio.gain_db = db; }, t("Gain saved")); // when the slider is released
   const slider = h("input", { type: "range", min: 0, max: 24, step: 1, value: cfg.audio.gain_db,
     oninput: (e) => { label.textContent = text(+e.target.value); }, onchange: (e) => save(+e.target.value) });
   root.replaceChildren(h("div.grid.cols-2",
-    card({ title: "Guadagno dell'altoparlante", iconName: "volume", actions: label, sub: "Amplifica l'audio delle telecamere" },
-      h("div.form", slider, h("div.row.muted", h("span", "Nessuno"), h("span.spacer"), h("span", "Massimo")),
-        h("button.btn", { onclick: () => { slider.value = 12; label.textContent = text(12); save(12); } }, "Ripristina +12 dB"),
-        h("div.alert.info", icon("info"), h("div", "Si applica entro un paio di secondi e resta salvato: apri una telecamera a schermo intero sul tablet e regola ascoltando. I pulsanti − e + sul tablet regolano il volume entro questo livello.")),
-        h("div.hint", "I suoni più forti vengono limitati per non sovraccaricare gli altoparlanti. Valori alti aumentano anche il fruscio.")))));
+    card({ title: t("Speaker gain"), iconName: "volume", actions: label, sub: t("Amplifies the audio of the cameras") },
+      h("div.form", slider, h("div.row.muted", h("span", t("None")), h("span.spacer"), h("span", t("Maximum"))),
+        h("button.btn", { onclick: () => { slider.value = 12; label.textContent = text(12); save(12); } }, t("Reset to +12 dB")),
+        h("div.alert.info", icon("info"), h("div", t("Applied within a couple of seconds and kept: open a camera in full screen on the tablet and adjust while listening. The − and + buttons on the tablet set the volume within this level."))),
+        h("div.hint", t("The loudest sounds are limited so as not to overload the speakers. High values also increase the hiss."))))));
 }
 
-// ====================================================================== App grafica
+// ====================================================================== Display app
 
 async function pageGui(root) {
   const [cfg, st] = await Promise.all([loadGuiConfig(), GET("/gui/state")]);
   const state = st.state || {};
   let dirty = false;
-  const saveBar = h("div.savebar", { style: { display: "none" } }, icon("info"), h("div.grow", "Ci sono modifiche non salvate."),
-    h("button.btn.sm", { onclick: () => route() }, "Annulla"),
-    h("button.btn.sm.primary", { onclick: (e) => save(e.currentTarget) }, "Salva e riavvia l'app"));
+  const saveBar = h("div.savebar", { style: { display: "none" } }, icon("info"), h("div.grow", t("There are unsaved changes.")),
+    h("button.btn.sm", { onclick: () => route() }, t("Cancel")),
+    h("button.btn.sm.primary", { onclick: (e) => save(e.currentTarget) }, t("Save and restart the app")));
   const touch = () => { dirty = true; saveBar.style.display = "flex"; };
   async function save(btn) {
-    await busy(btn, () => POST("/gui/config", { config: cfg }), "Configurazione salvata: app riavviata");
+    await busy(btn, () => POST("/gui/config", { config: cfg }), t("Configuration saved: app restarted"));
     dirty = false; saveBar.style.display = "none";
   }
   window.onbeforeunload = () => dirty ? true : undefined;
   onLeave(() => { window.onbeforeunload = null; });
 
-  // --- stato
-  const status = card({ title: "Stato", iconName: "app", iconKind: st.running ? (state.connected ? "ok" : "warn") : "danger",
-    actions: h("button.btn.sm", { onclick: (e) => busy(e.currentTarget, () => POST("/gui/restart"), "App riavviata") }, icon("refresh"), "Riavvia app") },
+  // --- state
+  const status = card({ title: t("State"), iconName: "app", iconKind: st.running ? (state.connected ? "ok" : "warn") : "danger",
+    actions: h("button.btn.sm", { onclick: (e) => busy(e.currentTarget, () => POST("/gui/restart"), t("App restarted")) }, icon("refresh"), t("Restart app")) },
   h("dl.kv",
-    h("dt", "App"), h("dd", st.running ? h("span.badge.ok", "in esecuzione") : h("span.badge.danger", "ferma")),
-    h("dt", "MQTT"), h("dd", state.connected ? h("span.badge.ok", "connesso") : h("span.badge.danger", "non connesso")),
-    h("dt", "Schermo"), h("dd", state.screen ? `${state.screen.width} × ${state.screen.height}` : "—"),
-    h("dt", "Schede"), h("dd", (state.tabs || []).join(" · ") || "nessuna"),
-    h("dt", "Elementi"), h("dd", `${state.widgets || 0} (${state.topics || 0} topic ascoltati)`)),
+    h("dt", "App"), h("dd", st.running ? h("span.badge.ok", t("running")) : h("span.badge.danger", t("stopped"))),
+    h("dt", "MQTT"), h("dd", state.connected ? h("span.badge.ok", t("connected")) : h("span.badge.danger", t("not connected"))),
+    h("dt", t("Screen")), h("dd", state.screen ? `${state.screen.width} × ${state.screen.height}` : "—"),
+    h("dt", t("Tabs")), h("dd", (state.tabs || []).join(" · ") || t("none")),
+    h("dt", t("Widgets")), h("dd", t("{w} ({n} topics listened to)", { w: state.widgets || 0, n: state.topics || 0 }))),
   state.layout_error ? h("div.alert.danger.mt", icon("alert"), state.layout_error) : null,
-  h("div.mt", h("a", { href: "#/composer" }, "Apri il composer delle schermate")));
+  h("div.mt", h("a", { href: "#/composer" }, t("Open the screen composer"))));
 
   // --- MQTT
   const m = cfg.mqtt;
   const bind = (obj, key, attrs = {}, num = false) => input(Object.assign({ value: obj[key] ?? "", oninput: (e) => { obj[key] = num ? +e.target.value : e.target.value; touch(); } }, attrs));
   const pw = bind(m, "password", { type: "password", autocomplete: "off" });
-  const mqtt = card({ title: "Broker MQTT", iconName: "mqtt", sub: "Usato dall'app e dalla ricerca dei dispositivi" },
+  const mqtt = card({ title: t("MQTT broker"), iconName: "mqtt", sub: t("Used by the app and by the device search") },
     h("div.form.cols-2",
-      field("Indirizzo", bind(m, "host", { placeholder: "xxx.xxx.xxx.xxx" })),
-      field("Porta", bind(m, "port", { type: "number", min: 1, max: 65535 }, true)),
-      field("Utente", bind(m, "username", { autocomplete: "off" })),
-      field("Password", h("div.input-group", pw, h("button.btn.icon", { type: "button", title: "Mostra", onclick: () => pw.type = pw.type === "password" ? "text" : "password" }, icon("eye")))),
-      field("Client ID", bind(m, "client_id"), "Dev'essere diverso per ogni tablet. Con «tab3-gui» si aggiungono da sole le ultime cifre del MAC."),
-      field("Prefisso discovery", bind(m, "discovery_prefix"), "Di solito «homeassistant»; serve solo alla ricerca")));
+      field(t("Address"), bind(m, "host", { placeholder: "xxx.xxx.xxx.xxx" })),
+      field(t("Port"), bind(m, "port", { type: "number", min: 1, max: 65535 }, true)),
+      field(t("User"), bind(m, "username", { autocomplete: "off" })),
+      field("Password", h("div.input-group", pw, h("button.btn.icon", { type: "button", title: t("Show"), onclick: () => pw.type = pw.type === "password" ? "text" : "password" }, icon("eye")))),
+      field("Client ID", bind(m, "client_id"), t("It must be different for every tablet. With «wally-gui» the last digits of the MAC address are added by themselves.")),
+      field(t("Discovery prefix"), bind(m, "discovery_prefix"), t("Usually «homeassistant»; only the search needs it"))));
 
-  // --- conferme
-  const safety = card({ title: "Conferme", iconName: "shield", sub: "Per gli elementi creati d'ora in poi con il composer" },
-    field("Chiedi conferma per i dispositivi che iniziano con", input({ value: cfg.ui.confirm_devices.join(", "), placeholder: "EE_, HK-", oninput: (e) => { cfg.ui.confirm_devices = e.target.value.split(",").map((s) => s.trim()).filter(Boolean); touch(); } }),
-      "Separati da virgole. Per pulsanti e serrature la conferma è già attiva in partenza; si cambia elemento per elemento nel composer."));
+  // --- confirmations
+  const safety = card({ title: t("Confirmations"), iconName: "shield", sub: t("For the widgets created from now on with the composer") },
+    field(t("Ask for confirmation for the devices starting with"), input({ value: cfg.ui.confirm_devices.join(", "), placeholder: "EE_, HK-", oninput: (e) => { cfg.ui.confirm_devices = e.target.value.split(",").map((s) => s.trim()).filter(Boolean); touch(); } }),
+      t("Separated by commas. For buttons and locks confirmation is already on from the start; it is changed widget by widget in the composer.")));
 
   root.replaceChildren(h("div.stack", h("div.grid.cols-2", status, mqtt), safety, saveBar));
 }
 
-// ====================================================================== Data e ora
+// ====================================================================== Date and time
 
 async function pageTime(root) {
-  const t = await GET("/time");
-  const offset = new Date(t.now).getTime() - Date.now();
+  const tm = await GET("/time");
+  const offset = new Date(tm.now).getTime() - Date.now();
   const clock = h("div.stat-value");
-  const tick = () => { const d = new Date(Date.now() + offset); clock.textContent = d.toLocaleTimeString("it-IT"); clockDate.textContent = d.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long", year: "numeric" }); };
+  const tick = () => { const d = new Date(Date.now() + offset); clock.textContent = d.toLocaleTimeString(LOCALE); clockDate.textContent = d.toLocaleDateString(LOCALE, { weekday: "long", day: "numeric", month: "long", year: "numeric" }); };
   const clockDate = h("div.stat-sub");
   tick(); every(1000, tick);
 
-  const zoneList = h("datalist#zones", t.zones.map((z) => h("option", { value: z })));
-  const tz = input({ value: t.timezone, list: "zones" });
-  let ntp = t.ntp;
-  const server = input({ value: t.ntp_server });
-  const manual = input({ type: "datetime-local", step: 1, value: t.now.slice(0, 19) });
+  const zoneList = h("datalist#zones", tm.zones.map((z) => h("option", { value: z })));
+  const tz = input({ value: tm.timezone, list: "zones" });
+  let ntp = tm.ntp;
+  const server = input({ value: tm.ntp_server });
+  const manual = input({ type: "datetime-local", step: 1, value: tm.now.slice(0, 19) });
   const setNtp = (v) => { ntp = v; manual.disabled = v; server.disabled = !v; };
-  const ntpToggle = toggle(ntp, "Sincronizza l'ora da Internet (NTP)", setNtp);
+  const ntpToggle = toggle(ntp, t("Synchronise the time from the Internet (NTP)"), setNtp);
   setNtp(ntp);
 
   root.replaceChildren(h("div.grid.cols-2",
-    card({ title: "Ora del tablet", iconName: "clock", sub: t.timezone }, clock, clockDate,
-      h("div.hint.mt", t.ntp_running ? "Sincronizzazione NTP attiva" : "Sincronizzazione NTP non attiva")),
-    card({ title: "Fuso orario", iconName: "globe", foot: [h("button.btn.primary", { onclick: (e) => busy(e.currentTarget, () => POST("/time", { timezone: tz.value.trim() }), "Fuso orario aggiornato").then(() => route()) }, "Salva")] },
-      field("Fuso orario", tz, "Scrivi per cercare, es. «Europe/Rome»"), zoneList),
-    card({ title: "Sincronizzazione", iconName: "refresh", cls: ".span-all",
-      foot: [h("button.btn.primary", { onclick: (e) => busy(e.currentTarget, () => POST("/time", { ntp, ntp_server: server.value.trim(), datetime: ntp ? null : manual.value }), "Impostazioni dell'ora salvate").then(() => route()) }, "Salva")] },
+    card({ title: t("Tablet time"), iconName: "clock", sub: tm.timezone }, clock, clockDate,
+      h("div.hint.mt", tm.ntp_running ? t("NTP synchronisation active") : t("NTP synchronisation not active"))),
+    card({ title: t("Time zone"), iconName: "globe", foot: [h("button.btn.primary", { onclick: (e) => busy(e.currentTarget, () => POST("/time", { timezone: tz.value.trim() }), t("Time zone updated")).then(() => route()) }, t("Save"))] },
+      field(t("Time zone"), tz, t("Type to search, e.g. «Europe/Rome»")), zoneList),
+    card({ title: t("Synchronisation"), iconName: "refresh", cls: ".span-all",
+      foot: [h("button.btn.primary", { onclick: (e) => busy(e.currentTarget, () => POST("/time", { ntp, ntp_server: server.value.trim(), datetime: ntp ? null : manual.value }), t("Time settings saved")).then(() => route()) }, t("Save"))] },
     h("div.form", ntpToggle,
-      h("div.form.cols-2", field("Server NTP", server, "Es. pool.ntp.org o l'IP del router"), field("Data e ora manuali", manual, "Usate solo se la sincronizzazione è disattivata"))))));
+      h("div.form.cols-2", field(t("NTP server"), server, t("E.g. pool.ntp.org or the IP of the router")), field(t("Manual date and time"), manual, t("Used only if synchronisation is off")))))));
 }
 
-// ====================================================================== Accesso
+// ====================================================================== Access
 
 async function pageSecurity(root) {
   const k = await GET("/sshkeys");
@@ -697,37 +706,38 @@ async function pageSecurity(root) {
     const b = input({ type: "password", autocomplete: "new-password" });
     return card({ title, sub, iconName: "lock",
       foot: [h("button.btn.primary", { onclick: (e) => {
-        if (!a.value) return toast("Inserisci la nuova password", "err");
-        if (a.value !== b.value) return toast("Le due password non coincidono", "err");
-        busy(e.currentTarget, () => POST("/password", { user, password: a.value }), "Password cambiata").then(() => { a.value = b.value = ""; });
-      } }, "Cambia password")] },
-    h("div.form", field("Nuova password", a), field("Ripeti la password", b)));
+        if (!a.value) return toast(t("Type the new password"), "err");
+        if (a.value !== b.value) return toast(t("The two passwords do not match"), "err");
+        busy(e.currentTarget, () => POST("/password", { user, password: a.value }), t("Password changed")).then(() => { a.value = b.value = ""; });
+      } }, t("Change password"))] },
+    h("div.form", field(t("New password"), a), field(t("Repeat the password"), b)));
   };
-  const keys = h("textarea.input", { rows: 8, spellcheck: "false", placeholder: "ssh-ed25519 AAAA… utente@pc" }, k.keys);
+  const keys = h("textarea.input", { rows: 8, spellcheck: "false", placeholder: t("ssh-ed25519 AAAA… user@pc") }, k.keys);
   root.replaceChildren(h("div.stack",
-    h("div.alert.warn", icon("alert"), h("div", h("b", "Il pannello non ha login. "), "Chiunque raggiunga il tablet in rete può cambiarne le impostazioni e usare il terminale come root. Tieni il tablet su una rete isolata.")),
+    h("div.alert.warn", icon("alert"), h("div", h("b", t("The panel has no login. ")), t("Anyone who reaches the tablet on the network can change its settings and use the terminal as root. Keep the tablet on an isolated network."))),
     h("div.grid.cols-2",
-      pwCard("user", "Password di «user»", "Utente usato da SSH, sudo e dall'app grafica"),
-      pwCard("root", "Password di «root»", "Amministratore del sistema")),
-    card({ title: "Chiavi SSH autorizzate", iconName: "key", sub: "Utente «user» · una chiave pubblica per riga",
-      foot: [h("span.hint", "Attenzione: togliendo la tua chiave non potrai più entrare via SSH senza password."),
-        h("button.btn.primary", { onclick: (e) => busy(e.currentTarget, () => POST("/sshkeys", { keys: keys.value }), "Chiavi salvate") }, "Salva chiavi")] }, keys)));
+      pwCard("user", t("Password of «user»"), t("Account used by SSH and sudo")),
+      pwCard("root", t("Password of «root»"), t("System administrator"))),
+    card({ title: t("Authorised SSH keys"), iconName: "key", sub: t("User «user» · one public key per line"),
+      foot: [h("span.hint", t("Careful: removing your key you will no longer be able to log in with SSH without a password.")),
+        h("button.btn.primary", { onclick: (e) => busy(e.currentTarget, () => POST("/sshkeys", { keys: keys.value }), t("Keys saved")) }, t("Save keys"))] }, keys)));
 }
 
-// ====================================================================== Servizi
+// ====================================================================== Services
 
 async function pageServices(root) {
   const r = await GET("/services");
-  const filter = input({ placeholder: "Filtra servizi…", style: { maxWidth: "260px", height: "34px" } });
+  const filter = input({ placeholder: t("Filter services…"), style: { maxWidth: "260px", height: "34px" } });
   let onlyEnabled = true;
   const tbody = h("tbody");
-  const CRIT = ["sshd", "iwd", "tab3-web", "udev", "dbus"];
-  const STATUS = { started: ["ok", "attivo"], stopped: ["", "fermo"], crashed: ["danger", "in errore"], starting: ["warn", "in avvio"], stopping: ["warn", "in arresto"], inactive: ["", "inattivo"] };
+  const CRIT = ["sshd", "iwd", "wally-web", "tab3-web", "udev", "dbus"];
+  const STATUS = { started: ["ok", t("svc|running")], stopped: ["", t("svc|stopped")], crashed: ["danger", t("crashed")], starting: ["warn", t("starting")], stopping: ["warn", t("stopping")], inactive: ["", t("inactive")] };
+  const SELF = ["wally-web", "tab3-web"]; // this panel
   const act = async (btn, s, a) => {
     if ((a === "stop" || a === "restart") && CRIT.includes(s.name) &&
-      !(await confirmBox(`${a === "stop" ? "Fermare" : "Riavviare"} «${s.name}»?`, s.name === "tab3-web" ? "È questo pannello: la pagina smetterà di rispondere." : "È un servizio importante: potresti perdere l'accesso al tablet.", "Procedi"))) return;
-    await busy(btn, () => POST(`/services/${s.name}/${a}`), `${s.name}: fatto`);
-    if (s.name !== "tab3-web") refresh();
+      !(await confirmBox(t(a === "stop" ? "Stop «{name}»?" : "Restart «{name}»?", { name: s.name }), SELF.includes(s.name) ? t("It is this panel: the page will stop answering.") : t("It is an important service: you could lose access to the tablet."), t("Go ahead")))) return;
+    await busy(btn, () => POST(`/services/${s.name}/${a}`), t("{name}: done", { name: s.name }));
+    if (!SELF.includes(s.name)) refresh();
   };
   const render = (list) => {
     const q = filter.value.toLowerCase();
@@ -741,85 +751,85 @@ async function pageServices(root) {
         h("td", toggle(enabled, null, (v) => act(null, s, v ? "enable" : "disable"))),
         h("td.actions",
           s.status === "started"
-            ? [h("button.btn.sm", { onclick: (e) => act(e.currentTarget, s, "restart") }, icon("refresh"), "Riavvia"),
-              h("button.btn.sm", { onclick: (e) => act(e.currentTarget, s, "stop") }, icon("stop"), "Ferma")]
-            : h("button.btn.sm", { onclick: (e) => act(e.currentTarget, s, "start") }, icon("play"), "Avvia")));
+            ? [h("button.btn.sm", { onclick: (e) => act(e.currentTarget, s, "restart") }, icon("refresh"), t("Restart")),
+              h("button.btn.sm", { onclick: (e) => act(e.currentTarget, s, "stop") }, icon("stop"), t("Stop"))]
+            : h("button.btn.sm", { onclick: (e) => act(e.currentTarget, s, "start") }, icon("play"), t("Start"))));
     }));
   };
   async function refresh() { const x = await GET("/services"); r.services = x.services; render(r.services); }
   filter.oninput = () => render(r.services);
   render(r.services);
-  root.replaceChildren(card({ title: "Servizi", iconName: "server", sub: "«All'avvio» = servizio nel runlevel default",
-    actions: h("div.row", toggle(onlyEnabled, "Solo usati", (v) => { onlyEnabled = v; render(r.services); }), filter) },
-  h("div.table-wrap", h("table.table", h("thead", h("tr", h("th", "Servizio"), h("th", "Stato"), h("th", "Runlevel"), h("th", "All'avvio"), h("th", ""))), tbody))));
+  root.replaceChildren(card({ title: t("Services"), iconName: "server", sub: t("«At boot» = service in the default runlevel"),
+    actions: h("div.row", toggle(onlyEnabled, t("Only used"), (v) => { onlyEnabled = v; render(r.services); }), filter) },
+  h("div.table-wrap", h("table.table", h("thead", h("tr", h("th", t("Service")), h("th", t("State")), h("th", "Runlevel"), h("th", t("At boot")), h("th", ""))), tbody))));
 }
 
-// ====================================================================== Registri
+// ====================================================================== Logs
 
 async function pageLogs(root) {
   let source = new URLSearchParams(location.hash.split("?")[1] || "").get("s") || "gui";
   let lines = 300, follow = true, text = "";
   const view = h("pre.log-view");
-  const search = input({ placeholder: "Cerca nel log…", style: { maxWidth: "240px", height: "34px" } });
+  const search = input({ placeholder: t("Search in the log…"), style: { maxWidth: "240px", height: "34px" } });
   const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
   const show = () => {
     const q = search.value.trim();
-    view.innerHTML = q ? esc(text).split(esc(q)).join(`<mark>${esc(q)}</mark>`) : esc(text || "(vuoto)");
+    view.innerHTML = q ? esc(text).split(esc(q)).join(`<mark>${esc(q)}</mark>`) : esc(text || t("(empty)"));
     if (follow) view.scrollTop = view.scrollHeight;
   };
   const load = async () => { try { text = (await GET(`/logs?source=${source}&lines=${lines}`)).text; show(); } catch (e) { text = e.message; show(); } };
   search.oninput = show;
-  const SOURCES = [["gui", "App grafica"], ["web", "Pannello web"], ["update", "Aggiornamenti"], ["system", "Sistema"], ["kernel", "Kernel"], ["apk", "Pacchetti"]];
-  root.replaceChildren(card({ title: "Registri", iconName: "file" },
+  const SOURCES = [["gui", t("Display app")], ["web", t("Web panel")], ["update", t("Updates")], ["system", t("System")], ["kernel", "Kernel"], ["apk", t("Packages")]];
+  root.replaceChildren(card({ title: t("Logs"), iconName: "file" },
     h("div.row", { style: { marginBottom: "14px" } },
       segmented(SOURCES, source, (v) => { source = v; load(); }),
       h("span.spacer"),
-      select([[100, "100 righe"], [300, "300 righe"], [1000, "1000 righe"], [5000, "5000 righe"]], lines, { style: { width: "130px", height: "34px" }, onchange: (e) => { lines = +e.target.value; load(); } }),
+      select([[100, t("100 lines")], [300, t("300 lines")], [1000, t("1000 lines")], [5000, t("5000 lines")]], lines, { style: { width: "130px", height: "34px" }, onchange: (e) => { lines = +e.target.value; load(); } }),
       search,
-      toggle(follow, "Segui", (v) => { follow = v; }),
+      toggle(follow, t("Follow"), (v) => { follow = v; }),
       h("button.btn.sm", { onclick: () => {
-        const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/plain" })), download: `tab3-${source}.log` }); a.click();
-      } }, icon("download"), "Scarica")),
+        const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/plain" })), download: `wally-${source}.log` }); a.click();
+      } }, icon("download"), t("Download"))),
     view));
   await load();
   every(4000, () => { if (follow) load(); });
 }
 
-// ====================================================================== Aggiornamenti
+// ====================================================================== Updates
 
 async function pageUpdate(root) {
   const u = await GET("/update");
   const s = u.settings;
 
-  // --- versione in uso
-  const verCard = card({ title: "Versione in uso", iconName: "layers", iconKind: "ok" },
+  // --- version in use
+  const verCard = card({ title: t("Version in use"), iconName: "layers", iconKind: "ok" },
     h("div.stat-value", u.current),
-    h("div.stat-sub.mt", "Il firmware comprende l'app grafica e questo pannello web."),
+    h("div.stat-sub.mt", t("The firmware includes the display app and this web panel.")),
     h("dl.kv.mt",
-      h("dt", "Precedente"), h("dd", u.previous || "—"),
-      h("dt", "Installate"), h("dd", h("div.row", (u.releases || []).map((r) => r === u.current ? h("span.badge.ok", r) :
+      h("dt", t("Previous")), h("dd", u.previous || "—"),
+      h("dt", t("Installed")), h("dd", h("div.row", (u.releases || []).map((r) => r === u.current ? h("span.badge.ok", r) :
         h("button.btn.sm", { onclick: async (e) => {
-          if (!(await confirmBox(`Passare alla versione ${r}?`, "App grafica e pannello web verranno riavviati; se la versione non parte, il tablet torna da solo a quella attuale.", "Attiva", "primary"))) return;
+          if (!(await confirmBox(t("Switch to version {v}?", { v: r }), t("Display app and web panel will restart; if the version does not start, the tablet goes back to the current one by itself."), t("Activate"), "primary"))) return;
           await busy(e.currentTarget, () => POST("/update/rollback", { version: r }));
           waitForTablet(r);
-        } }, "Attiva ", r))))),
+        } }, t("Activate "), r))))),
     u.previous ? h("div.mt", h("button.btn", { onclick: async (e) => {
-      if (!(await confirmBox(`Tornare alla versione ${u.previous}?`, "App grafica e pannello web verranno riavviati.", "Torna indietro"))) return;
+      if (!(await confirmBox(t("Go back to version {v}?", { v: u.previous }), t("Display app and web panel will restart."), t("Go back")))) return;
       await busy(e.currentTarget, () => POST("/update/rollback"));
       waitForTablet(u.previous);
-    } }, icon("reboot"), `Torna alla ${u.previous}`)) : null);
+    } }, icon("reboot"), t("Back to {v}", { v: u.previous }))) : null);
 
-  // --- caricamento manuale
+  // --- manual upload
   const fileIn = h("input", { type: "file", accept: ".tar.gz,.tgz,application/gzip", style: { display: "none" }, onchange: () => fileIn.files[0] && uploadFile(fileIn.files[0]) });
   const prog = h("div.progress-line", { style: { display: "none" } }, h("span"));
   const drop = h("div.dropzone", { onclick: () => fileIn.click(),
     ondragover: (e) => { e.preventDefault(); drop.classList.add("over"); },
     ondragleave: () => drop.classList.remove("over"),
     ondrop: (e) => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) uploadFile(e.dataTransfer.files[0]); } },
-  icon("upload"), h("div", h("b", "Trascina qui il pacchetto"), " oppure fai clic per sceglierlo"), h("div.hint", "File tab3-<versione>.tar.gz"));
+  icon("upload"), h("div", h("b", t("Drop the package here")), t(" or click to choose it")), h("div.hint", t("File wally-<version>.tar.gz")));
   function uploadFile(f) {
-    if (!/\.(tar\.gz|tgz)$/.test(f.name)) return toast("Serve un file .tar.gz", "err");
-    confirmBox(`Installare «${f.name}»?`, "Il pacchetto viene verificato, poi app grafica e pannello web si riavviano con la nuova versione. Se non parte, il tablet torna da solo alla versione attuale.", "Installa", "primary").then((ok) => {
+    if (!/\.(tar\.gz|tgz)$/.test(f.name)) return toast(t("A .tar.gz file is needed"), "err");
+    confirmBox(t("Install «{name}»?", { name: f.name }), t("The package is checked, then display app and web panel restart with the new version. If it does not start, the tablet goes back to the current version by itself."), t("Install"), "primary").then((ok) => {
       if (!ok) return;
       const fd = new FormData(); fd.append("file", f);
       const xhr = new XMLHttpRequest();
@@ -827,60 +837,60 @@ async function pageUpdate(root) {
       xhr.upload.onprogress = (e) => { if (e.lengthComputable) prog.firstChild.style.width = (100 * e.loaded / e.total) + "%"; };
       xhr.onload = () => {
         let r = {}; try { r = JSON.parse(xhr.responseText); } catch (e) { /* */ }
-        if (xhr.status === 200) { toast(`Versione ${r.version} installata: attivazione in corso`, "ok"); waitForTablet(r.version); }
-        else { toast(r.error || "Installazione fallita", "err"); prog.style.display = "none"; }
+        if (xhr.status === 200) { toast(t("Version {v} installed: activating", { v: r.version }), "ok"); waitForTablet(r.version); }
+        else { toast(r.error || t("Installation failed"), "err"); prog.style.display = "none"; }
       };
-      xhr.onerror = () => { toast("Caricamento interrotto", "err"); prog.style.display = "none"; };
-      xhr.open("POST", "/api/update/upload"); xhr.send(fd);
+      xhr.onerror = () => { toast(t("Upload interrupted"), "err"); prog.style.display = "none"; };
+      xhr.open("POST", "/api/update/upload"); xhr.setRequestHeader("X-Lang", LANG); xhr.send(fd);
     });
   }
-  const manual = card({ title: "Aggiornamento manuale", iconName: "upload", sub: "Carica un pacchetto preparato sul PC" }, drop, fileIn, prog,
-    h("details.more.mt", h("summary", "Formato del pacchetto"),
-      h("pre", "tab3-0.3.0.tar.gz\n├── manifest.json   {\"version\":\"0.3.0\",\"files\":{\"tab3-gui\":\"<sha256>\",\"tab3-web\":\"<sha256>\"}}\n├── tab3-gui\n└── tab3-web\n\nSi crea sul PC con: webserver/scripts/crea-pacchetto.sh")));
+  const manual = card({ title: t("Manual update"), iconName: "upload", sub: t("Upload a package prepared on the PC") }, drop, fileIn, prog,
+    h("details.more.mt", h("summary", t("Package format")),
+      h("pre", "wally-0.6.0.tar.gz\n├── manifest.json   {\"version\":\"0.6.0\",\"files\":{\"wally-gui\":\"<sha256>\",\"wally-web\":\"<sha256>\",…}}\n├── wally-gui, wally-web\n└── setup.sh, wally-gui.initd, wally-web.initd, 71-backlight.rules\n\n" + t("Made on the PC with: webserver/scripts/crea-pacchetto.sh"))));
 
-  // --- automatico
+  // --- automatic
   const fServer = input({ value: s.update_server, placeholder: "xxx.xxx.xxx.xxx" });
   const urlHint = h("div.help");
   const showUrl = () => {
     const v = fServer.value.trim();
-    urlHint.textContent = !v ? "IP del server oppure URL completo." : "Indirizzo usato: " + (v.includes("://") ? v : v.includes(":") || v.includes("/") ? "http://" + v : `http://${v}:8090/tab3`) + "/manifest.json";
+    urlHint.textContent = !v ? t("IP of the server or full URL.") : t("Address used: ") + (v.includes("://") ? v : v.includes(":") || v.includes("/") ? "http://" + v : `http://${v}:8090/wally`) + "/manifest.json";
   };
   fServer.oninput = showUrl; showUrl();
   let auto = s.auto_update;
-  const hours = select([[1, "ogni ora"], [6, "ogni 6 ore"], [12, "ogni 12 ore"], [24, "una volta al giorno"], [168, "una volta a settimana"]], s.check_hours);
+  const hours = select([[1, t("every hour")], [6, t("every 6 hours")], [12, t("every 12 hours")], [24, t("once a day")], [168, t("once a week")]], s.check_hours);
   const result = h("div.mt");
   const showResult = (avail, err, last) => {
     result.replaceChildren(...[
-      err ? h("div.alert.danger", icon("alert"), h("div", h("b", "Controllo non riuscito. "), err)) :
-        avail ? h("div.alert.ok", icon("download"), h("div.grow", h("b", `Disponibile la versione ${avail.version}`), avail.notes ? h("div", avail.notes) : null),
+      err ? h("div.alert.danger", icon("alert"), h("div", h("b", t("Check failed. ")), err)) :
+        avail ? h("div.alert.ok", icon("download"), h("div.grow", h("b", t("Version {v} is available", { v: avail.version })), avail.notes ? h("div", avail.notes) : null),
           h("button.btn.sm.primary", { onclick: async (e) => {
-            if (!(await confirmBox(`Installare la versione ${avail.version}?`, "App grafica e pannello web si riavvieranno. Se la nuova versione non parte, il tablet torna da solo a quella attuale.", "Installa", "primary"))) return;
+            if (!(await confirmBox(t("Install version {v}?", { v: avail.version }), t("Display app and web panel will restart. If the new version does not start, the tablet goes back to the current one by itself."), t("Install"), "primary"))) return;
             const r = await busy(e.currentTarget, () => POST("/update/install"));
             waitForTablet(r.version);
-          } }, "Installa")) :
-          last ? h("div.alert.info", icon("check"), h("div", "Il firmware è aggiornato.")) : null,
-      last ? h("div.hint.mt", `Ultimo controllo: ${last}`) : null].filter(Boolean));
+          } }, t("Install"))) :
+          last ? h("div.alert.info", icon("check"), h("div", t("The firmware is up to date."))) : null,
+      last ? h("div.hint.mt", t("Last check: {when}", { when: last })) : null].filter(Boolean));
   };
   showResult(u.available, u.last_error, u.last_check);
-  const autoCard = card({ title: "Aggiornamento dal server", iconName: "update", sub: "Il tablet scarica il pacchetto dal tuo server",
+  const autoCard = card({ title: t("Update from the server"), iconName: "update", sub: t("The tablet downloads the package from your server"),
     foot: [
       h("button.btn", { onclick: async (e) => {
-        try { const r = await busy(e.currentTarget, () => POST("/update/check")); showResult(r.available, null, new Date().toLocaleString("it-IT")); }
-        catch (err) { showResult(null, err.message, new Date().toLocaleString("it-IT")); }
-      } }, icon("search"), "Controlla ora"),
-      h("button.btn.primary", { onclick: (e) => busy(e.currentTarget, () => POST("/update/settings", { update_server: fServer.value.trim(), auto_update: auto, check_hours: +hours.value, port: s.port }), "Impostazioni salvate") }, "Salva")] },
+        try { const r = await busy(e.currentTarget, () => POST("/update/check")); showResult(r.available, null, new Date().toLocaleString(LOCALE)); }
+        catch (err) { showResult(null, err.message, new Date().toLocaleString(LOCALE)); }
+      } }, icon("search"), t("Check now")),
+      h("button.btn.primary", { onclick: (e) => busy(e.currentTarget, () => POST("/update/settings", { update_server: fServer.value.trim(), auto_update: auto, check_hours: +hours.value, port: s.port }), t("Settings saved")) }, t("Save"))] },
   h("div.form",
-    field("Server degli aggiornamenti", fServer, urlHint),
-    toggle(auto, "Installa automaticamente le nuove versioni", (v) => auto = v),
-    field("Frequenza del controllo", hours)),
+    field(t("Update server"), fServer, urlHint),
+    toggle(auto, t("Install new versions automatically"), (v) => auto = v),
+    field(t("Check frequency"), hours)),
   result);
 
-  // --- registro
+  // --- log
   const logView = h("pre.log-view", { style: { height: "260px", minHeight: "0" } });
-  GET("/logs?source=update&lines=200").then((r) => { logView.textContent = r.text || "(nessun aggiornamento eseguito)"; logView.scrollTop = logView.scrollHeight; }).catch(() => {});
+  GET("/logs?source=update&lines=200").then((r) => { logView.textContent = r.text || t("(no update done yet)"); logView.scrollTop = logView.scrollHeight; }).catch(() => {});
 
   root.replaceChildren(h("div.grid.cols-2", verCard, autoCard, manual,
-    card({ title: "Registro degli aggiornamenti", iconName: "file" }, logView)));
+    card({ title: t("Update log"), iconName: "file" }, logView)));
 }
 
 // ====================================================================== Backup
@@ -889,31 +899,31 @@ async function pageBackup(root) {
   const fileIn = h("input", { type: "file", accept: ".json,application/json", style: { display: "none" }, onchange: async () => {
     const f = fileIn.files[0]; if (!f) return;
     let doc;
-    try { doc = JSON.parse(await f.text()); } catch (e) { return toast("File non valido", "err"); }
-    if (doc.type !== "tab3-backup") return toast("Non è un backup di tab3", "err");
-    const what = [doc.hostname && `nome «${doc.hostname}»`, doc.timezone && "fuso orario", doc.gui_config && "configurazione dell'app grafica",
-      doc.web_config && "impostazioni degli aggiornamenti", doc.authorized_keys != null && "chiavi SSH", doc.wifi && doc.wifi.length && `${doc.wifi.length} reti Wi-Fi`].filter(Boolean);
-    if (!(await confirmBox("Ripristinare il backup?", h("div", h("p", `Backup del ${doc.created || "?"} (firmware ${doc.firmware || "?"}). Verranno sostituiti:`), h("ul", what.map((w) => h("li", w)))), "Ripristina"))) return;
-    try { const r = await POST("/restore", doc); toast("Ripristinato: " + r.restored.join(", "), "ok"); } catch (e) { toast(e.message, "err"); }
+    try { doc = JSON.parse(await f.text()); } catch (e) { return toast(t("Invalid file"), "err"); }
+    if (doc.type !== "wally-backup" && doc.type !== "tab3-backup") return toast(t("This is not a Wally backup"), "err");
+    const what = [doc.hostname && t("name «{name}»", { name: doc.hostname }), doc.timezone && t("time zone"), doc.gui_config && t("configuration of the display app"), doc.gui_layout && t("screens"), doc.gui_cameras && t("cameras"),
+      doc.web_config && t("update settings"), doc.authorized_keys != null && t("SSH keys"), doc.wifi && doc.wifi.length && t("{n} Wi-Fi networks", { n: doc.wifi.length })].filter(Boolean);
+    if (!(await confirmBox(t("Restore the backup?"), h("div", h("p", t("Backup of {when} (firmware {fw}). These will be replaced:", { when: doc.created || "?", fw: doc.firmware || "?" })), h("ul", what.map((w) => h("li", w)))), t("Restore")))) return;
+    try { const r = await POST("/restore", doc); toast(t("Restored: ") + r.restored.join(", "), "ok"); } catch (e) { toast(e.message, "err"); }
     fileIn.value = "";
   } });
   root.replaceChildren(h("div.grid.cols-2",
-    card({ title: "Esporta configurazione", iconName: "download", sub: "Un file JSON con tutte le impostazioni" },
-      h("ul.muted", h("li", "nome del dispositivo e fuso orario"), h("li", "configurazione dell'app grafica (broker MQTT, schede, nomi)"), h("li", "impostazioni degli aggiornamenti"), h("li", "chiavi SSH autorizzate"), h("li", "reti Wi-Fi salvate")),
-      h("div.alert.warn.mt", icon("alert"), h("div", "Il file contiene le password del Wi-Fi e del broker MQTT: conservalo in un posto sicuro.")),
-      h("div.mt", h("a.btn.primary", { href: "/api/backup" }, icon("download"), "Scarica backup"))),
-    card({ title: "Ripristina", iconName: "upload", sub: "Carica un backup esportato in precedenza" },
-      h("div.dropzone", { onclick: () => fileIn.click() }, icon("upload"), h("div", h("b", "Scegli un file di backup")), h("div.hint", "tab3-backup-<nome>.json")), fileIn,
-      h("div.hint.mt", "Dopo il ripristino l'app grafica viene riavviata. Le password degli utenti non fanno parte del backup."))));
+    card({ title: t("Export configuration"), iconName: "download", sub: t("A JSON file with all the settings") },
+      h("ul.muted", h("li", t("device name and time zone")), h("li", t("configuration of the display app (MQTT broker, screens, cameras)")), h("li", t("update settings")), h("li", t("authorised SSH keys")), h("li", t("saved Wi-Fi networks"))),
+      h("div.alert.warn.mt", icon("alert"), h("div", t("The file contains the passwords of the Wi-Fi, of the MQTT broker and of the cameras: keep it in a safe place."))),
+      h("div.mt", h("a.btn.primary", { href: "/api/backup" }, icon("download"), t("Download backup")))),
+    card({ title: t("Restore"), iconName: "upload", sub: t("Upload a backup exported earlier") },
+      h("div.dropzone", { onclick: () => fileIn.click() }, icon("upload"), h("div", h("b", t("Choose a backup file"))), h("div.hint", t("wally-backup-<name>.json"))), fileIn,
+      h("div.hint.mt", t("After restoring, the display app is restarted. User passwords are not part of the backup.")))));
 }
 
-// ====================================================================== Terminale
+// ====================================================================== Terminal
 
 function pageTerminal(root) {
-  if (!window.Terminal) { root.replaceChildren(h("div.alert.danger", icon("alert"), "xterm.js non caricato")); return; }
-  let fontSize = +(localStorage.getItem("tab3.termFont") || 14);
+  if (!window.Terminal) { root.replaceChildren(h("div.alert.danger", icon("alert"), t("xterm.js not loaded"))); return; }
+  let fontSize = +(localStorage.getItem("wally.termFont") || localStorage.getItem("tab3.termFont") || 14);
   const box = h("div.term-wrap");
-  const stateBadge = h("span.badge", "connessione…");
+  const stateBadge = h("span.badge", t("connecting…"));
   const term = new Terminal({
     fontSize, fontFamily: 'ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace', cursorBlink: true, scrollback: 5000,
     theme: { background: "#0b1220", foreground: "#d6deeb", cursor: "#7aa2ff", selectionBackground: "#2b3a55",
@@ -928,20 +938,20 @@ function pageTerminal(root) {
     if (ws) ws.close();
     ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/terminal");
     ws.binaryType = "arraybuffer";
-    ws.onopen = () => { stateBadge.className = "badge ok"; stateBadge.textContent = "connesso"; resize(); term.focus(); };
+    ws.onopen = () => { stateBadge.className = "badge ok"; stateBadge.textContent = t("connected"); resize(); term.focus(); };
     ws.onmessage = (e) => term.write(typeof e.data === "string" ? e.data : new Uint8Array(e.data));
-    ws.onclose = () => { stateBadge.className = "badge danger"; stateBadge.textContent = "disconnesso"; term.write("\r\n\x1b[90m[sessione terminata — premi «Nuova sessione»]\x1b[0m\r\n"); };
+    ws.onclose = () => { stateBadge.className = "badge danger"; stateBadge.textContent = t("disconnected"); term.write("\r\n\x1b[90m[" + t("session ended — press «New session»") + "]\x1b[0m\r\n"); };
   }
   term.onData((d) => send({ t: "i", d }));
-  const setFont = (d) => { fontSize = Math.max(10, Math.min(24, fontSize + d)); term.options.fontSize = fontSize; localStorage.setItem("tab3.termFont", fontSize); resize(); };
+  const setFont = (d) => { fontSize = Math.max(10, Math.min(24, fontSize + d)); term.options.fontSize = fontSize; localStorage.setItem("wally.termFont", fontSize); resize(); };
   root.replaceChildren(h("div",
     h("div.term-bar",
-      h("div.alert.warn", { style: { padding: "8px 12px", flex: "1" } }, icon("alert"), h("div", "Shell di ", h("b", "root"), ": i comandi hanno pieno controllo del tablet.")),
+      h("div.alert.warn", { style: { padding: "8px 12px", flex: "1" } }, icon("alert"), h("div", t("Shell of "), h("b", "root"), t(": the commands have full control of the tablet."))),
       stateBadge,
-      h("button.btn.sm", { onclick: () => setFont(-1), title: "Testo più piccolo" }, "A−"),
-      h("button.btn.sm", { onclick: () => setFont(1), title: "Testo più grande" }, "A+"),
-      h("button.btn.sm", { onclick: () => term.clear() }, "Pulisci"),
-      h("button.btn.sm.primary", { onclick: () => { term.reset(); connect(); } }, icon("refresh"), "Nuova sessione")),
+      h("button.btn.sm", { onclick: () => setFont(-1), title: t("Smaller text") }, "A−"),
+      h("button.btn.sm", { onclick: () => setFont(1), title: t("Larger text") }, "A+"),
+      h("button.btn.sm", { onclick: () => term.clear() }, t("Clear")),
+      h("button.btn.sm.primary", { onclick: () => { term.reset(); connect(); } }, icon("refresh"), t("New session"))),
     box));
   term.open(box);
   const ro = new ResizeObserver(() => resize());
@@ -950,7 +960,7 @@ function pageTerminal(root) {
   onLeave(() => { ro.disconnect(); if (ws) ws.close(); term.dispose(); });
 }
 
-// ====================================================================== avvio
+// ====================================================================== start
 
 buildNav();
 window.addEventListener("hashchange", route);

@@ -1,14 +1,14 @@
-# Compilazione incrociata per i tablet (armv7, musl, Alpine/postmarketOS v26.12).
-# Le librerie del tablet sono nella sysroot di wall-gui (../sysroot, creata da
-# ../strumenti/prepara-sysroot.sh); clang e pkg-config passano da due piccoli script
-# in ../strumenti che la trovano da soli, così la cartella si può spostare dove si vuole.
+# Cross-compilation for the tablets (armv7, musl, Alpine/postmarketOS v26.12).
+# The tablet libraries are in the wall-gui sysroot (../sysroot, made by
+# ../strumenti/prepara-sysroot.sh); clang and pkg-config go through two small scripts
+# in ../strumenti that find it by themselves, so the folder can be moved anywhere.
 [build]
 target = "armv7-unknown-linux-musleabihf"
 
 [target.armv7-unknown-linux-musleabihf]
 linker = "../strumenti/clang-armv7"
 rustflags = [
-  "-C", "target-feature=-crt-static",            # collega le librerie dinamiche del sistema (musl)
+  "-C", "target-feature=-crt-static",            # link the system's dynamic libraries (musl)
 ]
 
 [env]

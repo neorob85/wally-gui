@@ -1,5 +1,5 @@
-//! File di configurazione: `~/.config/tab3-gui/config.toml` (o percorso passato come argomento).
-//! Viene scritto anche dal pannello web (tab3-web), che poi riavvia l'app.
+//! Configuration file: `/var/lib/wally/config/gui.toml` (see `paths`), or the path given as argument.
+//! It is also written by the web panel (wally-web), which then restarts the app.
 
 use serde::Deserialize;
 
@@ -28,20 +28,20 @@ pub struct MqttConfig {
 #[derive(Deserialize, Clone)]
 #[serde(default)]
 pub struct DisplayConfig {
-    /// Luminosità normale (1–255)
+    /// Normal brightness (1–255)
     pub brightness: u32,
-    /// Luminosità regolata dal sensore di luce, tra `auto_min` e `auto_max` (1–255)
+    /// Brightness set by the light sensor, between `auto_min` and `auto_max` (1–255)
     pub auto_brightness: bool,
     pub auto_min: u32,
     pub auto_max: u32,
-    /// Letture del sensore da considerare «buio» e «piena luce»
+    /// Sensor readings to treat as «dark» and «full light»
     pub light_dark: f32,
     pub light_bright: f32,
-    /// Spegnimento dello schermo dopo N secondi senza tocchi (0 = mai)
+    /// Screen off after N seconds without touches (0 = never)
     pub screen_off_secs: u32,
-    /// Rotazione dello schermo: 0, 90, 180, 270
+    /// Screen rotation: 0, 90, 180, 270
     pub rotation: u32,
-    /// "auto" = GPU (OpenGL ES, FemtoVG) con ripiego sul software · "software" = solo CPU
+    /// "auto" = GPU (OpenGL ES, FemtoVG) falling back to software · "software" = CPU only
     pub renderer: String,
 }
 
@@ -64,7 +64,7 @@ impl Default for DisplayConfig {
 #[derive(Deserialize, Clone)]
 #[serde(default)]
 pub struct AudioConfig {
-    /// Amplificazione dell'audio delle telecamere, in decibel (0–24). Si applica senza riavvio.
+    /// Gain of the camera audio, in decibels (0–24). Applied without restarting.
     pub gain_db: f32,
 }
 
@@ -75,13 +75,13 @@ impl Default for AudioConfig {
 }
 
 fn default_port() -> u16 { 1883 }
-fn default_client_id() -> String { "tab3-gui".into() }
+fn default_client_id() -> String { "wally-gui".into() }
+/// Default client ID of the versions called "tab3": it gets the MAC suffix as well.
+const OLD_CLIENT_ID: &str = "tab3-gui";
 
-/// Percorso del file di configurazione; accanto c'è `layout.json`.
+/// Path of the configuration file.
 pub fn path() -> std::path::PathBuf {
-    std::env::args().nth(1).map(Into::into).unwrap_or_else(|| {
-        format!("{}/.config/tab3-gui/config.toml", std::env::var("HOME").unwrap_or_else(|_| ".".into())).into()
-    })
+    std::env::args().nth(1).map(Into::into).unwrap_or_else(crate::paths::gui_config)
 }
 
 impl Config {
@@ -89,11 +89,11 @@ impl Config {
         let path = path();
         let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut cfg: Config = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        if cfg.mqtt.client_id == default_client_id() {
-            // Due client con lo stesso ID si scollegano a vicenda: con il nome predefinito si
-            // aggiungono le ultime cifre del MAC, così ogni tablet ha il suo.
+        if cfg.mqtt.client_id == default_client_id() || cfg.mqtt.client_id == OLD_CLIENT_ID {
+            // Two clients with the same ID kick each other out: with the default name the last digits
+            // of the MAC address are added, so every tablet has its own.
             if let Some(suffix) = mac_suffix() {
-                cfg.mqtt.client_id = format!("{}-{suffix}", default_client_id());
+                cfg.mqtt.client_id = format!("{}-{suffix}", cfg.mqtt.client_id);
             }
         }
         Ok(cfg)

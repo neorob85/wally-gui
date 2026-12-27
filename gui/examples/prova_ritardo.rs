@@ -1,9 +1,9 @@
-//! Da dove viene il ritardo del video dal vivo: prova_ritardo cameras.json [secondi] [ordine|livello]
-//! Per la prima telecamera misura, a ogni secondo:
-//! - quanti fotogrammi il decoder tiene in sospeso (mandati meno ricevuti);
-//! - di quanto arrivano in ritardo rispetto al più puntuale (code in rete o nella telecamera);
-//! - l'età dei fotogrammi all'arrivo secondo l'orologio della telecamera (RTCP), da confrontare
-//!   con la differenza tra i due orologi, letta dalla telecamera con ONVIF.
+//! Where the delay of live video comes from: prova_ritardo cameras.json [seconds] [order|level]
+//! For the first camera it measures, every second:
+//! - how many frames the decoder keeps pending (sent minus received);
+//! - how late they arrive compared to the most punctual one (queues in the network or in the camera);
+//! - the age of the frames on arrival according to the camera clock (RTCP), to be compared
+//!   with the difference between the two clocks, read from the camera with ONVIF.
 #[path = "../src/mfc.rs"]
 #[allow(dead_code)]
 mod mfc;
@@ -33,7 +33,7 @@ fn main() {
         let f = FrameFormat { h26x_framing: h26x::Framing::AnnexB, parameter_set_insertion: ParameterSetInsertion::Never, aac_framing: aac::Framing::Raw };
         s.setup(i, SetupOptions::default().transport(Transport::Tcp(TcpTransportOptions::default())).frame_format(f)).await.expect("setup");
         let mut s = s.play(PlayOptions::default()).await.expect("play").demuxed().expect("demuxed");
-        println!("collegata in {:.2} s", t0.elapsed().as_secs_f64());
+        println!("connected in {:.2} s", t0.elapsed().as_secs_f64());
         let mut dec: Option<mfc::Decoder> = None;
         let (mut sent, mut got, mut best, mut ntp) = (0, 0, f64::MAX, None);
         let (mut late, mut n, mut age, mut work, mut last) = (0f64, 0, 0f64, 0f64, Instant::now());
@@ -57,18 +57,18 @@ fn main() {
                     let w = Instant::now();
                     if dec.is_none() && f.is_random_access_point() {
                         let Some(ParametersRef::Video(p)) = s.streams()[i].parameters() else { continue };
-                        println!("primo fotogramma completo dopo {:.2} s; intestazione {:02x?}", t0.elapsed().as_secs_f64(), p.extra_data());
+                        println!("first complete frame after {:.2} s; header {:02x?}", t0.elapsed().as_secs_f64(), p.extra_data());
                         let mut d = mfc::Decoder::new().unwrap();
                         let mut head = p.extra_data().to_vec();
                         match a.get(3).map(String::as_str) {
-                            Some("ordine") => head = h264::low_delay(&head).expect("già in ordine"),
-                            Some("livello") => head[7] = 12,
+                            Some("order") => head = h264::low_delay(&head).expect("already in order"),
+                            Some("level") => head[7] = 12,
                             _ => {}
                         }
                         d.send(&head).unwrap();
                         dec = Some(d);
                     }
-                    if h264::has_b(f.data()) { println!("immagine B") }
+                    if h264::has_b(f.data()) { println!("B picture") }
                     if let Some(d) = dec.as_mut() {
                         d.send(f.data()).unwrap();
                         sent += 1;
@@ -77,7 +77,7 @@ fn main() {
                     }
                     work += w.elapsed().as_secs_f64();
                     if last.elapsed().as_secs_f64() >= 1.0 {
-                        println!("{:5.1} s: {n} fot., in sospeso {}, ritardo d'arrivo max {:.0} ms, età (orologio telecamera) {age:.2} s, decodifica {:.0} ms", t0.elapsed().as_secs_f64(), sent - got, late * 1000.0, work * 1000.0 / n as f64);
+                        println!("{:5.1} s: {n} frames, pending {}, max arrival delay {:.0} ms, age (camera clock) {age:.2} s, decoding {:.0} ms", t0.elapsed().as_secs_f64(), sent - got, late * 1000.0, work * 1000.0 / n as f64);
                         (n, late, work, last) = (0, 0.0, 0.0, Instant::now());
                     }
                 }

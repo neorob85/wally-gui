@@ -1,18 +1,18 @@
 #!/bin/sh
-# Crea (o ricrea) la sysroot armv7 usata per compilare tab3-gui e tab3-web:
-# un Alpine/postmarketOS minimale con le sole librerie di sviluppo necessarie.
-# Non serve pmbootstrap né root: usa apk.static e le chiavi in strumenti/.
+# Creates the armv7 sysroot used to build wally-gui and wally-web:
+# a minimal Alpine/postmarketOS with only the development libraries that are needed.
+# Neither pmbootstrap nor root is needed: it uses apk.static and the keys in strumenti/.
 #
-#   strumenti/prepara-sysroot.sh [cartella]     (predefinita: ../sysroot)
+#   strumenti/prepara-sysroot.sh [folder]     (default: ../sysroot)
 set -eu
 T=$(cd "$(dirname "$0")" && pwd)
 R=${1:-$(dirname "$T")/sysroot}
-# versioni del sistema dei tablet
+# system versions of the tablets
 PMOS=v26.12
 ALPINE=v3.25
 PACCHETTI="musl-dev gcc libinput-dev eudev-dev libxkbcommon-dev libdrm-dev mesa-dev fontconfig-dev freetype-dev"
 
-[ -e "$R" ] && { echo "$R esiste già: cancellala prima per ricrearla" >&2; exit 1; }
+[ -e "$R" ] && { echo "$R already exists: delete it first to create it again" >&2; exit 1; }
 mkdir -p "$R"
 "$T/apk.static" --root "$R" --initdb --usermode --arch armv7 --no-scripts \
 	--keys-dir "$T/chiavi-apk" \
@@ -20,4 +20,4 @@ mkdir -p "$R"
 	-X "http://dl-cdn.alpinelinux.org/alpine/$ALPINE/main" \
 	-X "http://dl-cdn.alpinelinux.org/alpine/$ALPINE/community" \
 	--update-cache add $PACCHETTI
-echo "sysroot pronta in $R"
+echo "sysroot ready in $R"

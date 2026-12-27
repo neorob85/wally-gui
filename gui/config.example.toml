@@ -1,15 +1,17 @@
-# Configurazione di tab3-gui — copiare in ~/.config/tab3-gui/config.toml (chmod 600)
+# Configuration of wally-gui. On the tablet it is /var/lib/wally/config/gui.toml (root:wally, 0640)
+# and it is normally written by the web panel («Display app» page).
 
 [mqtt]
 host = "xxx.xxx.xxx.xxx"
 port = 1883
-username = "UTENTE_MQTT"
-password = "PASSWORD_MQTT"
-client_id = "tab3-gui"
+username = "MQTT_USER"
+password = "MQTT_PASSWORD"
+# with "wally-gui" the last 6 digits of the MAC address are added, so every tablet has its own ID
+client_id = "wally-gui"
 discovery_prefix = "homeassistant"
 
 [ui]
-# interruttori e serrature di questi dispositivi chiedono conferma (inizio del nome)
+# switches and locks of these devices ask for confirmation (start of the name)
 confirm_devices = ["EE_", "HK-"]
-# dispositivi da nascondere (inizio del nome)
+# devices to hide (start of the name)
 hide_devices = []

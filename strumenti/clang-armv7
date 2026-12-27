@@ -1,7 +1,7 @@
 #!/bin/sh
-# Compilatore e linker per il tablet (armv7, musl): clang con la sysroot di wall-gui.
-# La sysroot è ../sysroot rispetto a questo file, oppure quella indicata in WALL_SYSROOT.
+# Compiler and linker for the tablet (armv7, musl): clang with the wall-gui sysroot.
+# The sysroot is ../sysroot relative to this file, or the one given in WALL_SYSROOT.
 D=$(cd "$(dirname "$0")/.." && pwd)
 S=${WALL_SYSROOT:-$D/sysroot}
-[ -d "$S/usr/lib" ] || { echo "sysroot mancante in $S: esegui strumenti/prepara-sysroot.sh" >&2; exit 1; }
+[ -d "$S/usr/lib" ] || { echo "sysroot missing in $S: run strumenti/prepara-sysroot.sh" >&2; exit 1; }
 exec clang --target=armv7-alpine-linux-musleabihf --sysroot="$S" -fuse-ld=lld "$@"

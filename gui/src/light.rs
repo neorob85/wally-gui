@@ -1,8 +1,8 @@
-//! Luminosità automatica con il sensore di luce (IIO, es. Capella CM3323 dell'SM-T310).
+//! Automatic brightness with the light sensor (IIO, e.g. Capella CM3323 of the SM-T310).
 //!
-//! Il sensore dà un numero grezzo, non lux: due letture di riferimento («buio» e «piena luce»)
-//! dicono dove cominciano e finiscono la luminosità minima e la massima. In mezzo si procede per
-//! rapporti e non per differenze, perché l'occhio percepisce così sia la luce sia lo schermo.
+//! The sensor gives a raw number, not lux: two reference readings («dark» and «full light»)
+//! say where the minimum and maximum brightness start and end. In between it goes by ratios
+//! and not by differences, because that is how the eye perceives both the light and the screen.
 
 use crate::config::DisplayConfig;
 use std::path::PathBuf;
@@ -11,7 +11,7 @@ pub struct Sensor(Option<PathBuf>);
 
 impl Sensor {
     pub fn find() -> Sensor {
-        // «illuminance» è il nome usato dai sensori di altri tablet
+        // «illuminance» is the name used by the sensors of other tablets
         let names = ["in_illuminance_input", "in_illuminance_raw", "in_intensity_clear_raw", "in_intensity_both_raw"];
         let devices: Vec<PathBuf> = std::fs::read_dir("/sys/bus/iio/devices").map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
         Sensor(devices.iter().find_map(|d| names.iter().map(|n| d.join(n)).find(|p| p.exists())))
@@ -26,7 +26,7 @@ impl Sensor {
     }
 }
 
-/// Luminosità dello schermo per una certa luce, espressa come ln(lettura + 1).
+/// Screen brightness for a given light, expressed as ln(reading + 1).
 fn wanted(light: f32, c: &DisplayConfig) -> f32 {
     let min = c.auto_min.max(1) as f32;
     let max = (c.auto_max as f32).max(min);
@@ -35,8 +35,8 @@ fn wanted(light: f32, c: &DisplayConfig) -> f32 {
     min * (max / min).powf(((light - dark) / (bright - dark)).clamp(0.0, 1.0))
 }
 
-/// Segue la luce della stanza senza sbalzi: media di circa un secondo (una mano che passa non
-/// conta), piccole variazioni ignorate, passaggio graduale al nuovo valore.
+/// Follows the light of the room without jumps: average of about one second (a passing hand does
+/// not count), small changes ignored, gradual move to the new value.
 #[derive(Default)]
 pub struct Dimmer {
     light: f32,
@@ -45,7 +45,7 @@ pub struct Dimmer {
 }
 
 impl Dimmer {
-    /// Subito al valore giusto: all'accensione dello schermo o quando cambiano le impostazioni.
+    /// At once to the right value: when the screen turns on or when the settings change.
     pub fn jump(&mut self, raw: f32, c: &DisplayConfig) -> u32 {
         self.light = (raw + 1.0).ln();
         self.target = wanted(self.light, c);
@@ -53,21 +53,21 @@ impl Dimmer {
         self.current.round() as u32
     }
 
-    /// Nuova lettura del sensore, ogni 300 ms.
+    /// New sensor reading, every 300 ms.
     pub fn sample(&mut self, raw: f32, c: &DisplayConfig) {
         self.light += ((raw + 1.0).ln() - self.light) * 0.3;
         let w = wanted(self.light, c);
-        // agli estremi si arriva sempre fino in fondo
+        // the extremes are always reached completely
         let edge = w <= c.auto_min.max(1) as f32 || w >= c.auto_max as f32;
         if edge || (w / self.target).ln().abs() > 0.1 {
             self.target = w;
         }
     }
 
-    /// Un passo verso il valore da raggiungere (ogni 150 ms); Some se c'è da scriverlo.
+    /// One step towards the value to reach (every 150 ms); Some if there is something to write.
     pub fn step(&mut self) -> Option<u32> {
         if self.target < 1.0 {
-            return None; // sensore mai letto
+            return None; // sensor never read
         }
         let before = self.current.round() as u32;
         self.current = self.current.max(1.0);
@@ -91,7 +91,7 @@ mod tests {
     }
 
     #[test]
-    fn limiti_e_crescita() {
+    fn limits_and_growth() {
         let (c, mut d) = (cfg(), Dimmer::default());
         assert_eq!((d.jump(0.0, &c), d.jump(5.0, &c), d.jump(300.0, &c), d.jump(60000.0, &c)), (20, 20, 200, 200));
         let mid = d.jump(40.0, &c);
@@ -99,7 +99,7 @@ mod tests {
     }
 
     #[test]
-    fn graduale_e_completo() {
+    fn gradual_and_complete() {
         let (c, mut d) = (cfg(), Dimmer::default());
         d.jump(300.0, &c);
         let v = run(&mut d, 0.0, 40, &c);
@@ -108,23 +108,23 @@ mod tests {
         assert_eq!(run(&mut d, 5000.0, 40, &c).last(), Some(&200));
     }
 
-    /// Lampada spenta (da 1130 a 98): quasi tutto il cambio entro 3 secondi, ma mezzo secondo
-    /// d'ombra non deve abbassare lo schermo più di un terzo.
+    /// Lamp turned off (from 1130 to 98): almost all the change within 3 seconds, but half a second
+    /// of shadow must not lower the screen by more than a third.
     #[test]
-    fn pronto_ma_non_nervoso() {
+    fn quick_but_calm() {
         let c = DisplayConfig { auto_max: 255, light_bright: 1100.0, ..cfg() };
         let mut d = Dimmer::default();
         let end = d.jump(98.0, &c) as f32;
         d.jump(1130.0, &c);
         let v = *run(&mut d, 98.0, 10, &c).last().unwrap() as f32;
-        assert!(v < end * 1.15, "{v} invece di {end}");
+        assert!(v < end * 1.15, "{v} instead of {end}");
         d.jump(1130.0, &c);
         let v = run(&mut d, 98.0, 2, &c);
         assert!(v.last().is_none_or(|v| *v > 170), "{v:?}");
     }
 
     #[test]
-    fn tremolii_ignorati() {
+    fn flicker_ignored() {
         let (c, mut d) = (cfg(), Dimmer::default());
         d.jump(60.0, &c);
         for i in 0..60 {
@@ -133,14 +133,14 @@ mod tests {
     }
 
     #[test]
-    fn sensore_muto_all_inizio() {
+    fn sensor_silent_at_start() {
         let (c, mut d) = (cfg(), Dimmer::default());
         assert_eq!(d.step(), None);
         assert_eq!(run(&mut d, 5000.0, 60, &c).last(), Some(&200));
     }
 
     #[test]
-    fn impostazioni_assurde() {
+    fn absurd_settings() {
         let mut d = Dimmer::default();
         let c = DisplayConfig { auto_min: 0, auto_max: 0, light_dark: 50.0, light_bright: 10.0, ..cfg() };
         assert_eq!(d.jump(20.0, &c), 1);

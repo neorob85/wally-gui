@@ -1,17 +1,18 @@
-//! ONVIF: chiede alla telecamera i suoi flussi video, così basta scriverne l'indirizzo IP.
+//! ONVIF: asks the camera for its video streams, so that typing its IP address is enough.
 //!
-//! Si usa solo mentre si configura una telecamera dal pannello, mai durante il funzionamento normale:
-//! gli indirizzi trovati finiscono in `cameras.json`. Si parla sempre e solo con l'indirizzo scritto
-//! dall'utente, qualunque cosa risponda la telecamera; la password non viaggia mai in chiaro (WS-Security
-//! «PasswordDigest» o HTTP Digest) e non compare negli errori.
+//! Used only while a camera is being configured from the panel, never during normal operation:
+//! the addresses found end up in `cameras.json`. We only ever talk to the address typed by the
+//! user, whatever the camera answers; the password never travels in clear text (WS-Security
+//! «PasswordDigest» or HTTP Digest) and never appears in errors.
 
 use roxmltree::{Document, Node};
 use serde::Serialize;
 use sha1::{Digest, Sha1};
 use std::io::Read;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use crate::tr;
 
-/// Porte provate se l'utente non ne indica una (8000 Reolink, 2020 Tapo, 8899 altre).
+/// Ports tried when the user gives none (8000 Reolink, 2020 Tapo, 8899 others).
 const PORTS: [u16; 5] = [80, 8000, 8080, 2020, 8899];
 const MEDIA: &str = "http://www.onvif.org/ver10/media/wsdl";
 const DEVICE: &str = "http://www.onvif.org/ver10/device/wsdl";
@@ -24,7 +25,7 @@ pub struct Profile {
     pub height: u32,
     pub fps: u32,
     pub audio: bool,
-    /// il tablet può mostrarlo: H.264 fino a 1920×1088
+    /// the tablet can show it: H.264 up to 1920×1088
     pub usable: bool,
     pub stream: String,
     pub snapshot: String,
@@ -34,16 +35,16 @@ pub struct Profile {
 
 #[derive(Serialize)]
 pub struct Found {
-    /// indirizzo e porta a cui la telecamera ha risposto
+    /// address and port the camera answered on
     pub address: String,
     pub profiles: Vec<Profile>,
-    /// posizione del flusso consigliato
+    /// index of the recommended stream
     pub preferred: Option<usize>,
 }
 
-/// Indirizzo scritto dall'utente: `host` oppure `host:porta`.
+/// Address typed by the user: `host` or `host:port`.
 pub fn parse_address(a: &str) -> Result<(String, Option<u16>), String> {
-    let bad = || "Indirizzo IP non valido".to_string();
+    let bad = || tr!("Invalid IP address", "Indirizzo IP non valido");
     let (host, port) = match a.trim().split_once(':') {
         Some((h, p)) => (h, Some(p.parse::<u16>().ok().filter(|p| *p > 0).ok_or_else(bad)?)),
         None => (a.trim(), None),
@@ -58,7 +59,7 @@ struct Client {
     agent: ureq::Agent,
     user: String,
     password: String,
-    /// differenza fra l'orologio della telecamera e il nostro: entra nel calcolo della password
+    /// difference between the camera clock and ours: it is part of the password calculation
     offset: i64,
 }
 
@@ -100,7 +101,7 @@ fn password_digest(nonce: &[u8], created: &str, password: &str) -> String {
     b64(&Sha1::new().chain_update(nonce).chain_update(created).chain_update(password).finalize())
 }
 
-/// Primo discendente con quel nome, qualunque sia il prefisso XML.
+/// First descendant with that name, whatever its XML prefix.
 fn find<'a, 'i>(n: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
     n.descendants().find(|x| x.is_element() && x.tag_name().name() == name)
 }
@@ -113,7 +114,9 @@ fn number(n: Node, name: &str) -> Option<i64> {
     text(n, name)?.parse::<f64>().ok().map(|v| v as i64)
 }
 
-const REFUSED: &str = "Utente o password errati, oppure l'utente non è abilitato a ONVIF";
+fn refused() -> String {
+    tr!("Wrong user or password, or the user is not allowed to use ONVIF", "Utente o password errati, oppure l'utente non è abilitato a ONVIF")
+}
 
 impl Client {
     fn security(&self) -> Result<String, String> {
@@ -134,21 +137,21 @@ impl Client {
         if let Some(a) = authorization {
             r = r.header("Authorization", a);
         }
-        let res = r.send(body).map_err(|_| "La telecamera non risponde".to_string())?;
+        let res = r.send(body).map_err(|_| tr!("The camera does not respond", "La telecamera non risponde"))?;
         let challenge = res.headers().get_all("www-authenticate").iter().filter_map(|v| v.to_str().ok())
             .find(|v| v.trim_start().to_ascii_lowercase().starts_with("digest")).map(String::from);
         let status = res.status().as_u16();
         let mut data = vec![];
-        res.into_body().into_reader().take(1024 * 1024).read_to_end(&mut data).map_err(|_| "Risposta interrotta".to_string())?;
+        res.into_body().into_reader().take(1024 * 1024).read_to_end(&mut data).map_err(|_| tr!("Reply interrupted", "Risposta interrotta"))?;
         Ok((status, String::from_utf8_lossy(&data).into_owned(), challenge))
     }
 
-    /// Manda una richiesta; `auth` = con le credenziali.
+    /// Sends a request; `auth` = with the credentials.
     fn call(&self, url: &str, request: &str, auth: bool) -> Result<String, String> {
         let head = if auth { self.security()? } else { String::new() };
         let body = format!(r#"<?xml version="1.0" encoding="UTF-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">{head}<s:Body>{request}</s:Body></s:Envelope>"#);
         let (mut status, mut text, challenge) = self.post(url, &body, None)?;
-        // alcune telecamere vogliono invece l'autenticazione HTTP
+        // some cameras want HTTP authentication instead
         if let (401, true, false, Some(ch)) = (status, auth, self.user.is_empty(), challenge) {
             let path = url.splitn(4, '/').nth(3).map_or("/".to_string(), |p| format!("/{p}"));
             let answer = http_auth::PasswordClient::try_from(ch.as_str()).ok()
@@ -159,13 +162,13 @@ impl Client {
         }
         let low = text.to_ascii_lowercase();
         if status == 401 || status == 403 || (status >= 400 || low.contains("fault>")) && ["notauthorized", "not authorized", "failedauthentication", "authority failure", "unauthorized"].iter().any(|k| low.contains(k)) {
-            return Err(REFUSED.into());
+            return Err(refused());
         }
         if !low.contains("envelope") {
-            return Err("A questo indirizzo non risponde ONVIF".into());
+            return Err(tr!("ONVIF does not answer at this address", "A questo indirizzo non risponde ONVIF"));
         }
         if status >= 400 {
-            return Err(format!("La telecamera ha rifiutato la richiesta ONVIF (errore {status})"));
+            return Err(tr!("The camera refused the ONVIF request (error {status})", "La telecamera ha rifiutato la richiesta ONVIF (errore {status})"));
         }
         Ok(text)
     }
@@ -179,7 +182,7 @@ fn camera_time(xml: &str) -> Option<i64> {
 }
 
 fn profiles(xml: &str) -> Result<Vec<Profile>, String> {
-    let d = Document::parse(xml).map_err(|_| "Risposta ONVIF non leggibile".to_string())?;
+    let d = Document::parse(xml).map_err(|_| tr!("Unreadable ONVIF reply", "Risposta ONVIF non leggibile"))?;
     let mut out = vec![];
     for p in d.descendants().filter(|n| n.is_element() && n.tag_name().name() == "Profiles") {
         let (Some(token), Some(v)) = (p.attribute("token"), find(p, "VideoEncoderConfiguration")) else { continue };
@@ -188,7 +191,7 @@ fn profiles(xml: &str) -> Result<Vec<Profile>, String> {
         let (width, height) = (dim("Width"), dim("Height"));
         let codec = text(v, "Encoding").unwrap_or("?").to_uppercase().replace("H26", "H.26");
         out.push(Profile {
-            // il nome è figlio diretto: quelli più interni sono delle configurazioni
+            // the name is a direct child: the inner ones belong to configurations
             name: p.children().find(|x| x.tag_name().name() == "Name").and_then(|x| x.text()).unwrap_or(token).trim().to_string(),
             usable: codec == "H.264" && width <= 1920 && height <= 1088,
             fps: number(v, "FrameRateLimit").unwrap_or(0).clamp(0, 1000) as u32,
@@ -202,14 +205,14 @@ fn profiles(xml: &str) -> Result<Vec<Profile>, String> {
     Ok(out)
 }
 
-/// Il flusso più leggero che si veda ancora bene; se sono tutti piccoli, il più grande.
+/// The lightest stream that still looks good; if they are all small, the largest one.
 fn preferred(p: &[Profile]) -> Option<usize> {
     let ok = || p.iter().enumerate().filter(|(_, p)| p.usable && !p.stream.is_empty());
     ok().filter(|(_, p)| p.width >= 600).min_by_key(|(_, p)| p.width * p.height)
         .or_else(|| ok().max_by_key(|(_, p)| p.width * p.height)).map(|(i, _)| i)
 }
 
-/// Mette nell'indirizzo ricevuto l'host scritto dall'utente e toglie eventuali credenziali.
+/// Puts the host typed by the user in the received address and removes any credentials.
 fn same_host(url: &str, host: &str) -> Option<String> {
     let (scheme, rest) = url.trim().split_once("://")?;
     let end = rest.find(['/', '?']).unwrap_or(rest.len());
@@ -226,7 +229,7 @@ pub fn discover(address: &str, user: &str, password: &str) -> Result<Found, Stri
         .http_status_as_error(false).max_redirects(0).build().into();
     let mut c = Client { agent, user: user.into(), password: password.into(), offset: 0 };
 
-    // l'ora si può chiedere senza password: serve anche a capire su quale porta risponde ONVIF
+    // the time can be asked without a password: it also tells which port ONVIF answers on
     let ports = port.map_or(PORTS.to_vec(), |p| vec![p]);
     let mut found = None;
     for p in ports {
@@ -236,18 +239,18 @@ pub fn discover(address: &str, user: &str, password: &str) -> Result<Found, Stri
                 c.offset = camera_time(&xml).map_or(0, |t| t - now());
                 found = Some((p, url));
             }
-            Err(e) if e == REFUSED => found = Some((p, url)),
+            Err(e) if e == refused() => found = Some((p, url)),
             Err(_) => continue,
         }
         break;
     }
-    let (p, device) = found.ok_or("La telecamera non risponde a ONVIF: controlla l'indirizzo e che ONVIF sia attivo nelle sue impostazioni")?;
+    let (p, device) = found.ok_or_else(|| tr!("The camera does not answer ONVIF: check the address and that ONVIF is enabled in its settings", "La telecamera non risponde a ONVIF: controlla l'indirizzo e che ONVIF sia attivo nelle sue impostazioni"))?;
 
     let caps = c.call(&device, &format!(r#"<GetCapabilities xmlns="{DEVICE}"><Category>Media</Category></GetCapabilities>"#), true)?;
     let media = Document::parse(&caps).ok()
         .and_then(|d| find(d.root(), "Media").and_then(|m| text(m, "XAddr")).and_then(|u| same_host(u, &host)))
         .filter(|u| u.starts_with("http://"))
-        .ok_or("La telecamera non offre i flussi video con ONVIF")?;
+        .ok_or_else(|| tr!("The camera does not offer its video streams through ONVIF", "La telecamera non offre i flussi video con ONVIF"))?;
 
     let mut list = profiles(&c.call(&media, &format!(r#"<GetProfiles xmlns="{MEDIA}"/>"#), true)?)?;
     list.truncate(12);
@@ -256,7 +259,7 @@ pub fn discover(address: &str, user: &str, password: &str) -> Result<Found, Stri
         let uri = |xml: String| Document::parse(&xml).ok().and_then(|d| text(d.root(), "Uri").and_then(|u| same_host(u, &host)));
         q.stream = c.call(&media, &format!(r#"<GetStreamUri xmlns="{MEDIA}"><StreamSetup><Stream xmlns="http://www.onvif.org/ver10/schema">RTP-Unicast</Stream><Transport xmlns="http://www.onvif.org/ver10/schema"><Protocol>RTSP</Protocol></Transport></StreamSetup><ProfileToken>{token}</ProfileToken></GetStreamUri>"#), true)
             .ok().and_then(uri).filter(|u| u.starts_with("rtsp://")).unwrap_or_default();
-        // l'immagine singola è facoltativa: se manca, l'app la prende dal video
+        // the single image is optional: if missing, the app takes it from the video
         if q.usable {
             q.snapshot = c.call(&media, &format!(r#"<GetSnapshotUri xmlns="{MEDIA}"><ProfileToken>{token}</ProfileToken></GetSnapshotUri>"#), true)
                 .ok().and_then(uri).filter(|u| u.starts_with("http://")).unwrap_or_default();
@@ -264,7 +267,7 @@ pub fn discover(address: &str, user: &str, password: &str) -> Result<Found, Stri
     }
     list.retain(|q| !q.stream.is_empty());
     if list.is_empty() {
-        return Err("La telecamera non ha indicato nessun flusso video".into());
+        return Err(tr!("The camera reported no video stream", "La telecamera non ha indicato nessun flusso video"));
     }
     Ok(Found { address: format!("{host}:{p}"), preferred: preferred(&list), profiles: list })
 }
@@ -282,14 +285,14 @@ mod tests {
 
     #[test]
     fn password() {
-        // esempio della specifica ONVIF (Application Programmer's Guide)
+        // example from the ONVIF specification (Application Programmer's Guide)
         use base64::Engine;
         let nonce = base64::engine::general_purpose::STANDARD.decode("LKqI6G/AikKCQrN0zqZFlg==").unwrap();
         assert_eq!(password_digest(&nonce, "2010-09-16T07:50:45Z", "userpassword"), "tuOSpGlFlIXsozq4HFNeeGeFLEI=");
     }
 
     #[test]
-    fn indirizzi() {
+    fn addresses() {
         assert_eq!(parse_address(" xxx.xxx.xxx.xxx "), Ok(("xxx.xxx.xxx.xxx".into(), None)));
         assert_eq!(parse_address("cam:8000"), Ok(("cam".into(), Some(8000))));
         assert!(parse_address("a@b").is_err() && parse_address("xxx.xxx.xxx.xxx/x").is_err() && parse_address("").is_err() && parse_address("a:0").is_err());
@@ -298,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn profili() {
+    fn profile_list() {
         let p = |t: &str, enc: &str, w: u32, h: u32| format!(r#"<trt:Profiles token="{t}"><tt:Name>P{t}</tt:Name><tt:VideoEncoderConfiguration token="v"><tt:Name>altro</tt:Name><tt:Encoding>{enc}</tt:Encoding><tt:Resolution><tt:Width>{w}</tt:Width><tt:Height>{h}</tt:Height></tt:Resolution><tt:RateControl><tt:FrameRateLimit>15</tt:FrameRateLimit></tt:RateControl></tt:VideoEncoderConfiguration></trt:Profiles>"#);
         let xml = format!(r#"<e xmlns:trt="a" xmlns:tt="b">{}{}{}</e>"#, p("0", "H265", 3840, 2160), p("1", "H264", 1280, 720), p("2", "H264", 640, 360));
         let mut l = profiles(&xml).unwrap();

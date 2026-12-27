@@ -1,5 +1,5 @@
 #!/bin/sh
-# pkg-config per il tablet: cerca le librerie nella sysroot di wall-gui (vedi clang-armv7).
+# pkg-config for the tablet: looks for the libraries in the wall-gui sysroot (see clang-armv7).
 D=$(cd "$(dirname "$0")/.." && pwd)
 S=${WALL_SYSROOT:-$D/sysroot}
 export PKG_CONFIG_SYSROOT_DIR="$S"

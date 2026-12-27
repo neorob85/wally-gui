@@ -1,4 +1,4 @@
-//! Prova dell'altoparlante: prova_audio [secondi] [volume 0-100] [frequenza Hz]
+//! Speaker test: prova_audio [seconds] [volume 0-100] [frequency Hz]
 #[path = "../src/audio.rs"]
 #[allow(dead_code)]
 mod audio;
@@ -13,8 +13,8 @@ fn main() {
             let v = (((i * 2400 + k) as f64 / 48000.0 * hz * std::f64::consts::TAU).sin() * 327.0 * vol) as i16;
             [v, v]
         }).collect();
-        if !p.play(block) { println!("riproduzione interrotta"); return; }
+        if !p.play(block) { println!("playback interrupted"); return; }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    println!("fine");
+    println!("done");
 }

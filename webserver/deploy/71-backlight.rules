@@ -1,2 +1,2 @@
-# tab3-gui: l'utente "user" (gruppo video) può regolare e spegnere la retroilluminazione
+# wally-gui: the users of the "video" group (among them "wally") can change and turn off the backlight
 SUBSYSTEM=="backlight", ACTION=="add", RUN+="/bin/chgrp video /sys%p/brightness /sys%p/bl_power", RUN+="/bin/chmod g+w /sys%p/brightness /sys%p/bl_power"

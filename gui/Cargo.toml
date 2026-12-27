@@ -1,35 +1,35 @@
 [package]
-name = "tab3-gui"
-version = "0.5.14"
+name = "wally-gui"
+version = "0.6.0"
 edition = "2024"
-description = "Pannello HUD per MQTT/Home Assistant su tablet con postmarketOS (Slint su KMS)"
+description = "HUD wall panel for MQTT/Home Assistant on postmarketOS tablets (Slint on KMS)"
 
 [features]
-# kms: sul tablet, disegna direttamente su DRM/KMS e legge il touch con libinput
+# kms: on the tablet, draws directly on DRM/KMS and reads the touch screen with libinput
 default = ["kms"]
 kms = ["slint/backend-linuxkms-noseat", "slint/backend-linuxkms-libinput", "slint/unstable-libinput-09", "dep:input"]
-# desktop: per provare l'interfaccia sul PC, in una finestra o senza (vedi src/offscreen.rs)
+# desktop: to try the interface on a PC, in a window or without one (see src/offscreen.rs)
 desktop = ["slint/backend-winit"]
 
 [dependencies]
 slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software", "renderer-femtovg"] }
-# stessa versione usata da Slint: serve per calibrare il touchscreen quando lo schermo è ruotato
+# same version used by Slint: needed to calibrate the touch screen when the screen is rotated
 input = { version = "0.10", default-features = false, optional = true }
-rumqttc = { version = "0.25.1", default-features = false }   # MQTT senza TLS (rete locale)
+rumqttc = { version = "0.25.1", default-features = false }   # MQTT without TLS (local network)
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"
-libc = "0.2"   # decoder video e audio: chiamate dirette al kernel
-retina = "0.4.22"                       # flusso RTSP delle telecamere
+libc = "0.2"   # video and audio decoders: direct calls to the kernel
+retina = "0.4.22"                       # RTSP stream of the cameras
 tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "sync", "macros"] }
 url = "2"
 futures-util = { version = "0.3", default-features = false }
 symphonia-core = { version = "0.6.1", default-features = false }
-symphonia-codec-aac = { version = "0.6.1", default-features = false }   # audio delle telecamere
-ureq = { version = "3", default-features = false }                     # immagini singole via HTTP
-http-auth = "0.1.10"                                                     # immagini protette (già usata da retina)
+symphonia-codec-aac = { version = "0.6.1", default-features = false }   # audio of the cameras
+ureq = { version = "3", default-features = false }                     # single images over HTTP
+http-auth = "0.1.10"                                                     # protected images (already used by retina)
 zune-jpeg = "0.5"
-png = "0.18"   # screenshot per il composer (già usata da Slint)
+png = "0.18"   # screenshots for the composer (already used by Slint)
 
 [build-dependencies]
 slint-build = "1.19.1"

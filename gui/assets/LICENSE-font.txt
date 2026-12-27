@@ -1,0 +1,4 @@
+WallySans-Regular.ttf and WallySans-Bold.ttf are derived from Cantarell
+(Copyright 2019 The Cantarell Project Authors, https://gitlab.gnome.org/GNOME/cantarell-fonts):
+two fixed weights, Latin characters only, TrueType outlines, renamed (formerly "Tab3 Sans").
+License: SIL Open Font License 1.1 — http://scripts.sil.org/OFL

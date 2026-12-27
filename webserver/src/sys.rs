@@ -1,6 +1,7 @@
-//! Impostazioni e stato del sistema.
+//! System settings and status.
 
-use crate::settings;
+use crate::{paths, settings};
+use crate::tr;
 use crate::util::{self, ok, run, ApiError, ApiResult};
 use axum::extract::{Path, Query};
 use axum::Json;
@@ -9,11 +10,11 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-// ------------------------------------------------------------------ stato generale
+// ------------------------------------------------------------------ general status
 
 static CPU_LAST: Mutex<Option<(u64, u64)>> = Mutex::new(None);
 
-/// Uso della CPU (%) dall'ultima chiamata, da /proc/stat.
+/// CPU usage (%) since the previous call, from /proc/stat.
 fn cpu_percent() -> f64 {
     let stat = util::read("/proc/stat");
     let Some(line) = stat.lines().next() else { return 0.0 };
@@ -117,7 +118,7 @@ pub async fn status() -> ApiResult {
     let uptime = util::read("/proc/uptime").split_whitespace().next().and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0);
     let load: Vec<f64> = util::read("/proc/loadavg").split_whitespace().take(3).filter_map(|x| x.parse().ok()).collect();
     let wifi = crate::wifi::station().await.unwrap_or_default();
-    let gui_state: Value = std::fs::read_to_string(settings::file(settings::GUI_STATE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    let gui_state: Value = std::fs::read_to_string(paths::gui_state()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
     let now = run("date", &["+%Y-%m-%d %H:%M:%S"]).await.unwrap_or_default();
     Ok(Json(json!({
         "hostname": hostname(),
@@ -140,7 +141,7 @@ pub async fn status() -> ApiResult {
             "ip": wifi.get("IPv4 address"), "rssi": wifi.get("RSSI"),
         },
         "gui": {
-            "running": pidof("tab3-gui").await.is_some(),
+            "running": pidof(paths::gui_service()).await.is_some(),
             "connected": gui_state.get("connected"),
             "widgets": gui_state.get("widgets"),
             "broker": gui_state.get("broker"),
@@ -150,7 +151,7 @@ pub async fn status() -> ApiResult {
     })))
 }
 
-// ------------------------------------------------------------------ alimentazione
+// ------------------------------------------------------------------ power
 
 #[derive(Deserialize)]
 pub struct PowerReq {
@@ -161,13 +162,13 @@ pub async fn power(Json(r): Json<PowerReq>) -> ApiResult {
     let cmd = match r.action.as_str() {
         "reboot" => "reboot",
         "poweroff" => "poweroff",
-        _ => return Err(ApiError::bad("azione sconosciuta")),
+        _ => return Err(ApiError::bad(tr!("unknown action", "azione sconosciuta"))),
     };
     util::spawn_later(&format!("sleep 1; {cmd}"));
     ok()
 }
 
-// ------------------------------------------------------------------ nome del dispositivo
+// ------------------------------------------------------------------ device name
 
 pub async fn hostname_get() -> ApiResult {
     Ok(Json(json!({ "hostname": hostname() })))
@@ -181,7 +182,7 @@ pub struct HostnameReq {
 pub async fn hostname_set(Json(r): Json<HostnameReq>) -> ApiResult {
     let h = r.hostname.trim().to_lowercase();
     if h.is_empty() || h.len() > 63 || !h.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || h.starts_with('-') {
-        return Err(ApiError::bad("nome non valido: solo lettere, numeri e trattini"));
+        return Err(ApiError::bad(tr!("invalid name: only letters, digits and hyphens", "nome non valido: solo lettere, numeri e trattini")));
     }
     let old = hostname();
     util::write_atomic("/etc/hostname", format!("{h}\n").as_bytes(), 0o644)?;
@@ -201,7 +202,7 @@ pub async fn hostname_set(Json(r): Json<HostnameReq>) -> ApiResult {
     ok()
 }
 
-// ------------------------------------------------------------------ data e ora
+// ------------------------------------------------------------------ date and time
 
 const ZONEINFO: &str = "/usr/share/zoneinfo";
 
@@ -245,15 +246,15 @@ fn ntp_server() -> String {
         .unwrap_or_else(|| "pool.ntp.org".into())
 }
 
-/// Configurazione di ntpd. `rc_need="!net"`: la rete è gestita da iwd, che per OpenRC non fornisce
-/// «net»; senza questa riga ntpd non parte («networking would not start»). Se all'avvio la rete
-/// non c'è ancora, ntpd riprova da solo.
+/// ntpd configuration. `rc_need="!net"`: the network is handled by iwd, which does not provide
+/// «net» to OpenRC; without this line ntpd does not start («networking would not start»). If
+/// the network is not up yet at boot, ntpd retries by itself.
 fn write_ntp_conf(server: &str) -> std::io::Result<()> {
-    let text = format!("# scritto da tab3-web\nNTPD_OPTS=\"-N -p {server}\"\nrc_need=\"!net\"\n");
+    let text = format!("# written by wally-web\nNTPD_OPTS=\"-N -p {server}\"\nrc_need=\"!net\"\n");
     util::write_atomic("/etc/conf.d/ntpd", text.as_bytes(), 0o644)
 }
 
-/// All'avvio: corregge la configurazione scritta dalle versioni fino alla 0.3.1 e avvia ntpd.
+/// At startup: fixes the configuration written by versions up to 0.3.1 (marker in Italian) and starts ntpd.
 pub async fn repair_ntp() {
     let conf = util::read("/etc/conf.d/ntpd");
     if !conf.contains("scritto da tab3-web") || conf.contains("rc_need") {
@@ -268,20 +269,20 @@ pub async fn repair_ntp() {
     }
 }
 
-/// L'audio delle telecamere richiede che l'utente dell'app sia nel gruppo «audio». Si fa una volta
-/// sola; i gruppi valgono dal prossimo avvio dell'app, che quindi va riavviata.
+/// Camera audio needs the app user in the «audio» group. Done only once; groups apply from the
+/// next start of the app, which is therefore restarted.
 pub async fn repair_audio() {
     let groups = util::read("/etc/group");
     let Some(members) = groups.lines().find_map(|l| l.strip_prefix("audio:")).and_then(|l| l.rsplit(':').next().map(String::from)) else { return };
-    if members.split(',').any(|m| m.trim() == settings::GUI_USER) {
+    if members.split(',').any(|m| m.trim() == paths::gui_user()) {
         return;
     }
-    match run("addgroup", &[settings::GUI_USER, "audio"]).await {
+    match run("addgroup", &[paths::gui_user(), "audio"]).await {
         Ok(_) => {
-            println!("utente «{}» aggiunto al gruppo audio", settings::GUI_USER);
-            let _ = run("rc-service", &["tab3-gui", "restart"]).await;
+            println!("user «{}» added to the audio group", paths::gui_user());
+            let _ = run("rc-service", &[paths::gui_service(), "restart"]).await;
         }
-        Err(e) => eprintln!("gruppo audio: {}", e.1),
+        Err(e) => eprintln!("audio group: {}", e.1),
     }
 }
 
@@ -313,7 +314,7 @@ pub struct TimeReq {
 pub async fn time_set(Json(r): Json<TimeReq>) -> ApiResult {
     if let Some(tz) = r.timezone.filter(|t| !t.is_empty()) {
         if tz.contains("..") || !std::path::Path::new(ZONEINFO).join(&tz).is_file() {
-            return Err(ApiError::bad("fuso orario sconosciuto"));
+            return Err(ApiError::bad(tr!("unknown time zone", "fuso orario sconosciuto")));
         }
         let _ = std::fs::remove_file("/etc/localtime");
         std::os::unix::fs::symlink(format!("{ZONEINFO}/{tz}"), "/etc/localtime")?;
@@ -321,7 +322,7 @@ pub async fn time_set(Json(r): Json<TimeReq>) -> ApiResult {
     }
     if let Some(server) = r.ntp_server.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
         if !server.chars().all(|c| c.is_ascii_alphanumeric() || ".-:".contains(c)) {
-            return Err(ApiError::bad("server NTP non valido"));
+            return Err(ApiError::bad(tr!("invalid NTP server", "server NTP non valido")));
         }
         write_ntp_conf(server)?;
     }
@@ -337,10 +338,10 @@ pub async fn time_set(Json(r): Json<TimeReq>) -> ApiResult {
         None => {}
     }
     if let Some(dt) = r.datetime.filter(|d| !d.is_empty()) {
-        // dal browser arriva "2026-12-21T22:30" o con i secondi
+        // the browser sends "2026-12-21T22:30", or with seconds
         let dt = dt.replace('T', " ");
         if !dt.chars().all(|c| c.is_ascii_digit() || " -:".contains(c)) {
-            return Err(ApiError::bad("data non valida"));
+            return Err(ApiError::bad(tr!("invalid date", "data non valida")));
         }
         let dt = if dt.len() == 16 { format!("{dt}:00") } else { dt };
         run("date", &["-s", &dt]).await?;
@@ -349,13 +350,13 @@ pub async fn time_set(Json(r): Json<TimeReq>) -> ApiResult {
     ok()
 }
 
-// ------------------------------------------------------------------ schermo
+// ------------------------------------------------------------------ display
 
 fn backlight_dir() -> Option<String> {
     std::fs::read_dir(settings::file("/sys/class/backlight")).ok()?.flatten().next().map(|e| e.path().to_string_lossy().into_owned())
 }
 
-/// Lettura grezza del sensore di luce (gli stessi file che usa l'app, vedi gui/src/light.rs).
+/// Raw reading of the light sensor (the same files the app uses, see gui/src/light.rs).
 fn light() -> Option<f64> {
     let names = ["in_illuminance_input", "in_illuminance_raw", "in_intensity_clear_raw", "in_intensity_both_raw"];
     let dirs: Vec<_> = std::fs::read_dir(settings::file("/sys/bus/iio/devices")).ok()?.flatten().map(|e| e.path()).collect();
@@ -379,11 +380,11 @@ pub struct DisplayReq {
     brightness: u32,
 }
 
-/// Cambia subito la luminosità (per l'anteprima); il valore permanente sta nella configurazione dell'app.
+/// Changes the brightness at once (preview); the permanent value is in the app configuration.
 pub async fn display_set(Json(r): Json<DisplayReq>) -> ApiResult {
-    let d = backlight_dir().ok_or_else(|| ApiError::internal("nessuna retroilluminazione"))?;
+    let d = backlight_dir().ok_or_else(|| ApiError::internal(tr!("no backlight", "nessuna retroilluminazione")))?;
     let max = util::read_num(&format!("{d}/max_brightness")).unwrap_or(255.0) as u32;
-    // a schermo spento non si accende la retroilluminazione: l'app non lo saprebbe
+    // with the screen off the backlight is not turned on: the app would not know about it
     if util::read_num(&format!("{d}/brightness")) == Some(0.0) {
         return Ok(Json(json!({ "ok": true, "off": true })));
     }
@@ -392,7 +393,7 @@ pub async fn display_set(Json(r): Json<DisplayReq>) -> ApiResult {
     ok()
 }
 
-// ------------------------------------------------------------------ sicurezza
+// ------------------------------------------------------------------ security
 
 #[derive(Deserialize)]
 pub struct PasswordReq {
@@ -402,15 +403,17 @@ pub struct PasswordReq {
 
 pub async fn password(Json(r): Json<PasswordReq>) -> ApiResult {
     if r.user != "user" && r.user != "root" {
-        return Err(ApiError::bad("utente non gestito"));
+        return Err(ApiError::bad(tr!("user not managed", "utente non gestito")));
     }
     if r.password.is_empty() || r.password.contains('\n') || r.password.contains(':') {
-        return Err(ApiError::bad("password non valida (vuota o con ':')"));
+        return Err(ApiError::bad(tr!("invalid password (empty or containing ':')", "password non valida (vuota o con ':')")));
     }
     util::run_stdin("chpasswd", &[], &format!("{}:{}\n", r.user, r.password)).await?;
     ok()
 }
 
+/// Account used to log in with SSH (it is not the app user).
+const SSH_USER: &str = "user";
 const AUTH_KEYS: &str = "/home/user/.ssh/authorized_keys";
 
 pub async fn sshkeys_get() -> ApiResult {
@@ -424,7 +427,7 @@ pub struct KeysReq {
 
 pub async fn sshkeys_set(Json(r): Json<KeysReq>) -> ApiResult {
     use std::os::unix::fs::PermissionsExt;
-    let (uid, gid) = settings::gui_uid_gid();
+    let (uid, gid) = settings::user_ids(SSH_USER);
     std::fs::create_dir_all("/home/user/.ssh")?;
     std::fs::set_permissions("/home/user/.ssh", std::fs::Permissions::from_mode(0o700))?;
     util::chown("/home/user/.ssh", uid, gid)?;
@@ -437,17 +440,17 @@ pub async fn sshkeys_set(Json(r): Json<KeysReq>) -> ApiResult {
     ok()
 }
 
-// ------------------------------------------------------------------ servizi
+// ------------------------------------------------------------------ services
 
 pub async fn services() -> ApiResult {
-    // runlevel di ogni servizio
+    // runlevel of each service
     let mut runlevels: HashMap<String, String> = HashMap::new();
     for l in run("rc-update", &["show", "-v"]).await.unwrap_or_default().lines() {
         if let Some((n, r)) = l.split_once('|') {
             runlevels.insert(n.trim().to_string(), r.trim().to_string());
         }
     }
-    // stato (started, stopped, crashed...)
+    // status (started, stopped, crashed...)
     let mut status: HashMap<String, String> = HashMap::new();
     for l in run("rc-status", &["-a", "-f", "ini"]).await.unwrap_or_default().lines() {
         if let Some((n, s)) = l.split_once('=') {
@@ -474,23 +477,23 @@ pub async fn services() -> ApiResult {
 
 pub async fn service_action(Path((name, action)): Path<(String, String)>) -> ApiResult {
     if !util::safe_name(&name) || !std::path::Path::new("/etc/init.d").join(&name).is_file() {
-        return Err(ApiError::bad("servizio sconosciuto"));
+        return Err(ApiError::bad(tr!("unknown service", "servizio sconosciuto")));
     }
-    if name == "tab3-web" && (action == "stop" || action == "restart") {
-        // il server si fermerebbe prima di rispondere: si esegue dopo
-        util::spawn_later(&format!("sleep 1; rc-service tab3-web {action}"));
+    if name == paths::web_service() && (action == "stop" || action == "restart") {
+        // the server would stop before replying: it is done afterwards
+        util::spawn_later(&format!("sleep 1; rc-service {name} {action}"));
         return ok();
     }
     match action.as_str() {
         "start" | "stop" | "restart" => run("rc-service", &[&name, &action]).await?,
         "enable" => run("rc-update", &["add", &name, "default"]).await?,
         "disable" => run("rc-update", &["del", &name, "default"]).await?,
-        _ => return Err(ApiError::bad("azione sconosciuta")),
+        _ => return Err(ApiError::bad(tr!("unknown action", "azione sconosciuta"))),
     };
     ok()
 }
 
-// ------------------------------------------------------------------ log
+// ------------------------------------------------------------------ logs
 
 #[derive(Deserialize)]
 pub struct LogQuery {
@@ -503,15 +506,15 @@ pub async fn logs(Query(q): Query<LogQuery>) -> ApiResult {
     let text = match q.source.as_str() {
         "system" => run("logread", &[]).await.unwrap_or_else(|e| e.1),
         "kernel" => run("dmesg", &[]).await.unwrap_or_else(|e| e.1),
-        "gui" => std::fs::read_to_string("/var/log/tab3-gui.log").unwrap_or_default(),
-        "web" => std::fs::read_to_string("/var/log/tab3-web.log").unwrap_or_default(),
-        "update" => std::fs::read_to_string("/var/log/tab3-update.log").unwrap_or_default(),
+        "gui" => std::fs::read_to_string(paths::log("gui")).unwrap_or_default(),
+        "web" => std::fs::read_to_string(paths::log("web")).unwrap_or_default(),
+        "update" => std::fs::read_to_string(paths::log("update")).unwrap_or_default(),
         "apk" => std::fs::read_to_string("/var/log/apk.log").unwrap_or_default(),
-        _ => return Err(ApiError::bad("sorgente sconosciuta")),
+        _ => return Err(ApiError::bad(tr!("unknown source", "sorgente sconosciuta"))),
     };
     Ok(Json(json!({ "text": util::tail(&text, n) })))
 }
-
+// ------------------------------------------------------------------ backup and restore
 // ------------------------------------------------------------------ backup e ripristino
 
 fn wifi_files() -> Vec<Value> {
@@ -530,20 +533,20 @@ fn wifi_files() -> Vec<Value> {
 pub async fn backup() -> axum::response::Response {
     use axum::response::IntoResponse;
     let doc = json!({
-        "type": "tab3-backup",
+        "type": "wally-backup",
         "version": 1,
         "created": run("date", &["+%Y-%m-%d %H:%M:%S"]).await.unwrap_or_default().trim(),
         "firmware": crate::update::current_version(),
         "hostname": hostname(),
         "timezone": current_timezone(),
-        "gui_config": std::fs::read_to_string(settings::GUI_CONFIG).ok(),
-        "gui_cameras": std::fs::read_to_string(settings::file(settings::GUI_CAMERAS)).ok(),
-        "gui_layout": std::fs::read_to_string(settings::file(settings::GUI_LAYOUT)).ok(),
-        "web_config": std::fs::read_to_string(settings::PATH).ok(),
+        "gui_config": std::fs::read_to_string(paths::gui_config()).ok(),
+        "gui_cameras": std::fs::read_to_string(paths::cameras()).ok(),
+        "gui_layout": std::fs::read_to_string(paths::layout()).ok(),
+        "web_config": std::fs::read_to_string(paths::web_config()).ok(),
         "authorized_keys": std::fs::read_to_string(AUTH_KEYS).ok(),
         "wifi": wifi_files(),
     });
-    let name = format!("tab3-backup-{}.json", hostname());
+    let name = format!("wally-backup-{}.json", hostname());
     (
         [
             (axum::http::header::CONTENT_TYPE, "application/json".to_string()),
@@ -554,39 +557,40 @@ pub async fn backup() -> axum::response::Response {
         .into_response()
 }
 
+/// Also accepts the backups made before the rename (type «tab3-backup»).
 pub async fn restore(Json(doc): Json<Value>) -> ApiResult {
-    if doc.get("type").and_then(|t| t.as_str()) != Some("tab3-backup") {
-        return Err(ApiError::bad("non è un backup di tab3"));
+    if !matches!(doc.get("type").and_then(|t| t.as_str()), Some("wally-backup" | "tab3-backup")) {
+        return Err(ApiError::bad(tr!("this is not a Wally backup", "non è un backup di Wally")));
     }
-    let mut done = Vec::new();
+    let mut done: Vec<String> = Vec::new();
     if let Some(h) = doc.get("hostname").and_then(|v| v.as_str()) {
         let _ = hostname_set(Json(HostnameReq { hostname: h.into() })).await?;
-        done.push("nome");
+        done.push(tr!("name", "nome"));
     }
     if let Some(tz) = doc.get("timezone").and_then(|v| v.as_str()) {
         let _ = time_set(Json(TimeReq { timezone: Some(tz.into()), ntp: None, ntp_server: None, datetime: None })).await?;
-        done.push("fuso orario");
+        done.push(tr!("time zone", "fuso orario"));
     }
     if let Some(c) = doc.get("gui_config").and_then(|v| v.as_str()) {
         crate::gui::write_config_text(c)?;
-        done.push("app grafica");
+        done.push(tr!("display app", "app grafica"));
     }
     if let Some(c) = doc.get("gui_cameras").and_then(|v| v.as_str()) {
         crate::cameras_api::write(&crate::cameras::Cameras::parse(c).map_err(ApiError::bad)?)?;
-        done.push("telecamere");
+        done.push(tr!("cameras", "telecamere"));
     }
     if let Some(c) = doc.get("gui_layout").and_then(|v| v.as_str()) {
         crate::composer::write_layout(c)?;
-        done.push("schermate");
+        done.push(tr!("screens", "schermate"));
     }
     if let Some(c) = doc.get("web_config").and_then(|v| v.as_str()) {
         let s: settings::Settings = toml::from_str(c).map_err(|e| ApiError::bad(e.to_string()))?;
         settings::save(&s)?;
-        done.push("aggiornamenti");
+        done.push(tr!("updates", "aggiornamenti"));
     }
     if let Some(k) = doc.get("authorized_keys").and_then(|v| v.as_str()) {
         let _ = sshkeys_set(Json(KeysReq { keys: k.into() })).await?;
-        done.push("chiavi SSH");
+        done.push(tr!("SSH keys", "chiavi SSH"));
     }
     if let Some(list) = doc.get("wifi").and_then(|v| v.as_array()) {
         for w in list {
@@ -596,8 +600,8 @@ pub async fn restore(Json(doc): Json<Value>) -> ApiResult {
             }
             util::write_atomic(&format!("/var/lib/iwd/{f}"), c.as_bytes(), 0o600)?;
         }
-        done.push("reti Wi-Fi");
+        done.push(tr!("Wi-Fi networks", "reti Wi-Fi"));
     }
-    let _ = run("rc-service", &["tab3-gui", "restart"]).await;
+    let _ = run("rc-service", &[paths::gui_service(), "restart"]).await;
     Ok(Json(json!({ "ok": true, "restored": done })))
 }

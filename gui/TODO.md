@@ -1,4 +1,4 @@
-# tab3-gui — cose da fare
+# wally-gui — cose da fare
 
 Stato al 23/12/2026: firmware **0.5.0** (schermate HUD dal composer, telecamere), installato sul tablet.
 Prima, al 21/12/2026: firmware **0.2.5**. GPU attiva, schermo ruotato di 90° con touch calibrato, schede,

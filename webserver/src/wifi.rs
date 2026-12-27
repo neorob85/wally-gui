@@ -1,10 +1,11 @@
-//! Wi-Fi (iwd tramite iwctl) e indirizzi IP.
+//! Wi-Fi (iwd through iwctl) and IP addresses.
 //!
-//! iwd salva ogni rete in /var/lib/iwd/<nome>.psk (o .open). L'IP statico si imposta nella
-//! sezione [IPv4] dello stesso file. Il DNS è in /etc/resolv.conf (iwd non lo gestisce:
+//! iwd saves each network in /var/lib/iwd/<name>.psk (or .open). A static IP is set in the
+//! [IPv4] section of the same file. DNS is in /etc/resolv.conf (iwd does not manage it:
 //! NameResolvingService=none).
 
 use crate::util::{self, ok, run, ApiError, ApiResult};
+use crate::tr;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -17,13 +18,13 @@ async fn iwctl(args: &[&str]) -> Result<String, ApiError> {
     Ok(util::strip_ansi(&run("iwctl", args).await?))
 }
 
-/// Proprietà della stazione (`iwctl station wlan0 show`): "State", "Connected network", "RSSI"...
+/// Station properties (`iwctl station wlan0 show`): "State", "Connected network", "RSSI"...
 pub async fn station() -> Result<HashMap<String, String>, ApiError> {
     let out = iwctl(&["station", IFACE, "show"]).await?;
     let mut m = HashMap::new();
     for line in out.lines() {
         let cols = util::columns(line);
-        // alcune righe hanno la colonna "Settable" (*) in testa
+        // some lines start with the "Settable" column (*)
         let cols: Vec<&String> = cols.iter().filter(|c| c.as_str() != "*").collect();
         if cols.len() >= 2 && !line.contains("Property") && !line.contains("Station:") {
             m.insert(cols[0].clone(), cols[1..].iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" "));
@@ -119,14 +120,14 @@ pub async fn scan() -> ApiResult {
     Ok(Json(json!({ "networks": nets })))
 }
 
-/// Nome del file iwd per una rete (iwd usa "=<esadecimale>" per i nomi con caratteri speciali).
+/// iwd file name of a network (iwd uses "=<hex>" for names with special characters).
 fn iwd_file(ssid: &str, ext: &str) -> String {
     let plain = ssid.chars().all(|c| c.is_ascii_alphanumeric() || " _-".contains(c));
     let base = if plain { ssid.to_string() } else { format!("={}", ssid.bytes().map(|b| format!("{b:02x}")).collect::<String>()) };
     format!("{IWD_DIR}/{base}.{ext}")
 }
 
-/// Sezioni di un file INI di iwd (ordine conservato).
+/// Sections of an iwd INI file (order preserved).
 fn parse_ini(text: &str) -> Vec<(String, Vec<(String, String)>)> {
     let mut out: Vec<(String, Vec<(String, String)>)> = Vec::new();
     for line in text.lines() {
@@ -172,15 +173,15 @@ pub struct ConnectReq {
 
 pub async fn connect(Json(r): Json<ConnectReq>) -> ApiResult {
     if r.ssid.is_empty() || r.ssid.len() > 32 || r.ssid.contains('\n') {
-        return Err(ApiError::bad("nome di rete non valido"));
+        return Err(ApiError::bad(tr!("invalid network name", "nome di rete non valido")));
     }
     let pass = r.passphrase.unwrap_or_default();
     if !pass.is_empty() {
         if pass.len() < 8 || pass.len() > 63 || pass.contains('\n') {
-            return Err(ApiError::bad("la password Wi-Fi deve avere da 8 a 63 caratteri"));
+            return Err(ApiError::bad(tr!("the Wi-Fi password must be 8 to 63 characters long", "la password Wi-Fi deve avere da 8 a 63 caratteri")));
         }
         let path = iwd_file(&r.ssid, "psk");
-        // conserva un'eventuale sezione [IPv4] già presente
+        // keep an [IPv4] section if there is one
         let mut ini = parse_ini(&std::fs::read_to_string(&path).unwrap_or_default());
         ini.retain(|(n, _)| n != "Security");
         ini.insert(0, ("Security".into(), vec![("Passphrase".into(), pass)]));
@@ -188,7 +189,7 @@ pub async fn connect(Json(r): Json<ConnectReq>) -> ApiResult {
     } else if network_file(&r.ssid).is_none() {
         util::write_atomic(&iwd_file(&r.ssid, "open"), b"[Settings]\nAutoConnect=true\n", 0o600)?;
     }
-    // la connessione può far cambiare rete al tablet: si esegue dopo la risposta
+    // connecting can move the tablet to another network: it is done after the reply
     let ssid = r.ssid.replace('\'', "'\\''");
     util::spawn_later(&format!("sleep 1; iwctl station {IFACE} connect '{ssid}'"));
     ok()
@@ -240,8 +241,8 @@ pub struct IpReq {
 
 pub async fn ip_set(Json(r): Json<IpReq>) -> ApiResult {
     let st = station().await?;
-    let ssid = st.get("Connected network").cloned().ok_or_else(|| ApiError::bad("nessuna rete connessa"))?;
-    let path = network_file(&ssid).ok_or_else(|| ApiError::internal("file della rete non trovato"))?;
+    let ssid = st.get("Connected network").cloned().ok_or_else(|| ApiError::bad(tr!("no network connected", "nessuna rete connessa")))?;
+    let path = network_file(&ssid).ok_or_else(|| ApiError::internal(tr!("network file not found", "file della rete non trovato")))?;
     let mut ini = parse_ini(&std::fs::read_to_string(&path).unwrap_or_default());
     ini.retain(|(n, _)| n != "IPv4");
 
@@ -250,7 +251,7 @@ pub async fn ip_set(Json(r): Json<IpReq>) -> ApiResult {
         let m = r.netmask.unwrap_or_default();
         let g = r.gateway.unwrap_or_default();
         if !valid_ipv4(&a) || !valid_ipv4(&m) || (!g.is_empty() && !valid_ipv4(&g)) {
-            return Err(ApiError::bad("indirizzo, maschera o gateway non validi"));
+            return Err(ApiError::bad(tr!("invalid address, netmask or gateway", "indirizzo, maschera o gateway non validi")));
         }
         let mut kv = vec![("Address".to_string(), a), ("Netmask".to_string(), m)];
         if !g.is_empty() {
@@ -259,11 +260,11 @@ pub async fn ip_set(Json(r): Json<IpReq>) -> ApiResult {
         ini.push(("IPv4".into(), kv));
     }
 
-    // DNS (vale sia per DHCP sia per IP statico)
+    // DNS (applies to both DHCP and static IP)
     if let Some(dns) = r.dns {
         let servers: Vec<&str> = dns.split([',', ' ']).map(str::trim).filter(|s| !s.is_empty()).collect();
         if servers.iter().any(|s| !valid_ipv4(s)) {
-            return Err(ApiError::bad("server DNS non validi"));
+            return Err(ApiError::bad(tr!("invalid DNS servers", "server DNS non validi")));
         }
         if !servers.is_empty() {
             let text: String = servers.iter().map(|s| format!("nameserver {s}\n")).collect();
@@ -272,7 +273,7 @@ pub async fn ip_set(Json(r): Json<IpReq>) -> ApiResult {
     }
 
     util::write_atomic(&path, write_ini(&ini).as_bytes(), 0o600)?;
-    // riconnessione per applicare il nuovo indirizzo (la pagina perderà la connessione se l'IP cambia)
+    // reconnect to apply the new address (the page loses the connection if the IP changes)
     let ssid = ssid.replace('\'', "'\\''");
     util::spawn_later(&format!("sleep 1; iwctl station {IFACE} disconnect; sleep 2; iwctl station {IFACE} connect '{ssid}'"));
     ok()

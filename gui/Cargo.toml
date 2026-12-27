@@ -1,6 +1,6 @@
 [package]
 name = "tab3-gui"
-version = "0.5.11"
+version = "0.5.12"
 edition = "2024"
 description = "Pannello HUD per MQTT/Home Assistant su tablet con postmarketOS (Slint su KMS)"
 

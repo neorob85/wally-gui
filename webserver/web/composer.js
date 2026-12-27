@@ -15,6 +15,11 @@ const WIDGETS = {
   lock: { name: "Serratura", icon: "lock", size: [12, 8], min: [10, 6], help: "Apri / chiudi" },
   camera: { name: "Telecamera", icon: "camera", size: [18, 12], min: [7, 6], help: "Video dal vivo o immagini a intervalli" },
 };
+// pulsanti già pronti per il tablet: l'app li esegue senza MQTT e chiede sempre conferma
+const SYSTEM = [
+  { system: "reboot", name: "Riavvia", icon: "reboot", help: "Pulsante che riavvia il tablet" },
+  { system: "poweroff", name: "Spegni", icon: "power", help: "Pulsante che spegne il tablet" },
+];
 const GRID = { land: [48, 24], port: [32, 44] };
 const MODE_LABEL = { auto: "Auto", off: "Spento", cool: "Freddo", heat: "Caldo", dry: "Deumid.", fan_only: "Ventola", heat_cool: "Caldo/Fr.", low: "Bassa", medium: "Media", high: "Alta" };
 const MODE_ICON = { off: "power", cool: "snow", heat: "sun", dry: "drop", fan_only: "fan" };
@@ -327,7 +332,8 @@ async function pageComposer(root) {
       const c = e || (cameras.length === 1 ? cameras[0] : null);
       if (c) { w.title = c.name; w.bind.camera = c.id; }
       w.bind.audio = "full";
-    } else if (e) bindTo(w, e);
+    } else if (e && e.system) Object.assign(w, { title: e.name, icon: e.icon, confirm: true, bind: { action: e.system } });
+    else if (e) bindTo(w, e);
     return w;
   }
   function addWidget(type, e, at) {
@@ -450,6 +456,8 @@ async function pageComposer(root) {
     elPalette.replaceChildren(
       h("h3", "Elementi"), h("div.hint", "Trascinali sullo schermo, o toccali per aggiungerli"),
       h("div.cmp-pal", Object.entries(WIDGETS).map(([t, d]) => dragSource(h("div.cmp-item", { title: d.help }, hudIcon(d.icon), d.name), t))),
+      h("h3", "Sistema"),
+      h("div.cmp-pal", SYSTEM.map((d) => dragSource(h("div.cmp-item", { title: d.help }, hudIcon(d.icon), d.name), "button", d))),
       h("h3", "Telecamere"),
       ...cameras.map((c) => dragSource(h("div.cmp-dev", { title: "Trascinala sullo schermo" }, h("span.grow", c.name),
         h("button.btn.icon.sm", { title: "Modifica", onpointerdown: (e) => e.stopPropagation(), onclick: () => editCamera(c) }, icon("edit"))), "camera", c)),

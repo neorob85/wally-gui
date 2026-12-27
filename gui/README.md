@@ -131,7 +131,7 @@ Misure: RAM circa 11 MB; CPU 0% a riposo, picchi del 10-50% su un core quando ar
 
 ## Spegnimento e riavvio
 
-Nella barra in alto ci sono i pulsanti **Riavvia** e **Spegni**: entrambi chiedono conferma. L'app esegue `sudo -n /usr/sbin/reboot` o `sudo -n /usr/sbin/poweroff`, permessi senza password solo per questi due comandi:
+Nel composer, alla voce *Sistema*, ci sono i pulsanti **Riavvia** e **Spegni** da mettere in una scheda: entrambi chiedono sempre conferma. L'app esegue `sudo -n /usr/sbin/reboot` o `sudo -n /usr/sbin/poweroff`, permessi senza password solo per questi due comandi:
 
 ```sh
 # /etc/sudoers.d/tab3-gui (root:root, 0440)

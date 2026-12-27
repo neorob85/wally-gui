@@ -1,0 +1,15 @@
+# Configurazione di tab3-gui — copiare in ~/.config/tab3-gui/config.toml (chmod 600)
+
+[mqtt]
+host = "xxx.xxx.xxx.xxx"
+port = 1883
+username = "UTENTE_MQTT"
+password = "PASSWORD_MQTT"
+client_id = "tab3-gui"
+discovery_prefix = "homeassistant"
+
+[ui]
+# interruttori e serrature di questi dispositivi chiedono conferma (inizio del nome)
+confirm_devices = ["EE_", "HK-"]
+# dispositivi da nascondere (inizio del nome)
+hide_devices = []

@@ -1,0 +1,628 @@
+// Pannello HUD: disegna gli elementi descritti da layout.json (vedi src/layout.rs).
+// Posizioni, testi e stati arrivano dal codice Rust; qui c'è solo l'aspetto.
+// L'anteprima del composer (webserver/web/composer.js) riproduce queste stesse proporzioni:
+// se si cambia un elemento qui, va aggiornato anche là.
+
+import "../assets/Tab3Sans-Regular.ttf";
+import "../assets/Tab3Sans-Bold.ttf";
+
+// Un elemento della scheda aperta
+export struct Tile {
+    uid: string,
+    kind: string,          // panel | button | switch | sensor | climate | lock | camera
+    title: string,
+    icon: image,
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    on: bool,              // acceso / serratura chiusa
+    available: bool,
+    confirm: bool,         // chiedere conferma prima di agire
+    plain: bool,           // interruttore senza levetta
+    bare: bool,            // senza icona
+    age: string,           // da quanto tempo è aggiornato, vuoto = non mostrarlo
+    value: string,         // valore del sensore / temperatura ambiente
+    unit: string,
+    state: string,         // stato a parole
+    target: string,        // clima: temperatura impostata
+    has-target: bool,
+    warm: bool,            // clima: sta riscaldando (ambra)
+    has-gauge: bool,
+    gauge: image,
+    mode: string,
+    modes: [string],
+    mode-labels: [string],
+    mode-icons: [image],
+    fan: string,
+    fans: [string],
+    fan-labels: [string],
+    cam: int,              // telecamera: posizione in Cams.list
+    live: bool,            // telecamera: video dal vivo (altrimenti immagini a intervalli)
+}
+
+// Immagine di una telecamera: separata da Tile perché cambia molte volte al secondo
+export struct Cam { picture: image, ready: bool, status: string }
+
+export global Cams {
+    in property <[Cam]> list;
+    in property <int> full: -1;            // telecamera a schermo intero, -1 = nessuna
+    in property <string> full-title;
+    in property <bool> has-audio;
+    in property <bool> muted;
+    in property <int> volume;              // 0–100
+    in property <image> i-volume;
+    in property <image> i-mute;
+    callback close();
+    callback toggle-audio();
+    callback change-volume(int);           // +1 / -1
+}
+
+export struct Tab { name: string, icon: image }
+
+export global Theme {
+    in property <float> s: 1;              // scala: lato corto dello schermo / 800
+    in property <color> bg: #01080d;
+    in property <color> bg2: #021119;
+    in property <color> text: #f4fbff;
+    in property <color> muted: #9fb8c2;
+    in property <color> accent: #00e5ff;   // linee e riempimenti
+    in property <color> accent-text: #00e5ff;
+    in property <color> amber: #ffb020;
+    in property <color> track: #33454e;    // interruttore spento
+    in property <image> panel;
+    in property <image> tile;
+    in property <image> tile-on;
+    in property <image> button;
+    in property <image> button-on;
+    in property <image> button-warm;
+    in property <image> dialog;
+    in property <image> i-plus;
+    in property <image> i-minus;
+    in property <image> i-thermo;
+}
+
+// Azioni verso il codice Rust, con l'eventuale richiesta di conferma
+export global Act {
+    callback run(string, string, string);  // azione, elemento, valore
+    in-out property <bool> ask: false;
+    out property <string> ask-text;
+    property <string> kind;
+    property <string> uid;
+    property <string> arg;
+    public function request(kind: string, uid: string, arg: string, text: string, confirm: bool) {
+        if (confirm) {
+            self.kind = kind; self.uid = uid; self.arg = arg; self.ask-text = text; self.ask = true;
+        } else {
+            self.run(kind, uid, arg);
+        }
+    }
+    public function confirmed() {
+        self.ask = false;
+        self.run(self.kind, self.uid, self.arg);
+    }
+}
+
+component Frame inherits Image {
+    image-fit: fill;
+    width: 100%;
+    height: 100%;
+}
+
+component Label inherits Text {
+    color: Theme.text;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+component Icon inherits Image {
+    in property <length> size;
+    width: size;
+    height: size;
+    image-fit: contain;
+    colorize: Theme.text;
+}
+
+// Pulsante piccolo con testo e/o icona, dentro gli elementi
+component HudButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <bool> selected;
+    in property <bool> warm;
+    in property <bool> enabled: true;
+    in property <length> font: 22px * Theme.s;
+    in property <length> icon-size: min(root.height * (root.text == "" ? 0.55 : 0.46), root.width * 0.5);
+    callback clicked;
+    opacity: root.enabled ? 1 : 0.45;
+    Frame { source: root.selected ? (root.warm ? Theme.button-warm : Theme.button-on) : ta.pressed ? Theme.button-on : Theme.button; }
+    if root.has-icon: Icon {
+        size: root.icon-size;
+        source: root.icon;
+        x: (parent.width - self.width) / 2;
+        y: root.text == "" ? (parent.height - self.height) / 2 : parent.height * 0.12;
+        colorize: root.selected && root.warm ? Theme.amber : Theme.text;
+    }
+    if root.text != "": Label {
+        x: 4px; width: parent.width - 8px;
+        y: root.has-icon ? parent.height * 0.6 : 0px;
+        height: root.has-icon ? parent.height * 0.32 : parent.height;
+        text: root.text; font-size: root.font; font-weight: 700;
+    }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+component Toggle inherits Rectangle {
+    in property <bool> on;
+    width: self.height * 1.85;
+    border-radius: self.height / 2;
+    border-width: 2px * Theme.s;
+    border-color: on ? Theme.accent : Theme.muted;
+    background: on ? Theme.accent : Theme.track;
+    Rectangle {
+        height: parent.height - 8px * Theme.s; width: self.height; border-radius: self.height / 2;
+        y: 4px * Theme.s;
+        x: root.on ? parent.width - self.width - 4px * Theme.s : 4px * Theme.s;
+        background: white;
+    }
+}
+
+// Titolo con la doppia riga sotto (tratto spesso + linea sottile)
+component Heading inherits Rectangle {
+    in property <string> text;
+    in property <length> font: 25px * Theme.s;
+    height: 46px * Theme.s;
+    Label { x: 6px * Theme.s; width: parent.width - 12px * Theme.s; height: 36px * Theme.s; text: root.text; font-size: root.font; font-weight: 700; horizontal-alignment: left; }
+    Rectangle { x: 0px; y: 40px * Theme.s; height: 1px; width: 100%; background: Theme.muted; opacity: 0.6; }
+    Rectangle { x: 0px; y: 38px * Theme.s; height: 5px * Theme.s; width: min(56px * Theme.s, parent.width * 0.3); border-radius: 2px * Theme.s; background: Theme.accent; }
+}
+
+component PanelTile inherits Rectangle {
+    in property <Tile> d;
+    Frame { source: Theme.panel; }
+    if d.title != "": Heading { x: 24px * Theme.s; y: 16px * Theme.s; width: parent.width - 48px * Theme.s; text: d.title; }
+}
+
+component ButtonTile inherits Rectangle {
+    in property <Tile> d;
+    property <bool> wide: root.width > root.height * 1.6;
+    property <bool> stacked: wide || d.bare;      // scritte centrate in altezza
+    property <bool> lead: wide && !d.bare;    // icona a sinistra delle scritte
+    property <length> isize: min(root.width * 0.5, root.height * (wide ? 0.5 : 0.4));
+    property <length> fs: min(max(min(root.height * 0.17, root.width * 0.12), 17px * Theme.s), 30px * Theme.s);
+    opacity: d.available ? 1 : 0.5;
+    Frame { source: ta.pressed ? Theme.tile-on : Theme.tile; }
+    if !d.bare: Icon {
+        size: isize; source: d.icon;
+        x: wide ? root.height * 0.24 : (root.width - self.width) / 2;
+        y: wide ? (root.height - self.height) / 2 : root.height * 0.16;
+        colorize: Theme.accent-text;
+    }
+    Label {
+        x: lead ? root.height * 0.24 + isize + 14px * Theme.s : 8px * Theme.s;
+        width: root.width - self.x - 12px * Theme.s;
+        y: stacked ? (d.age == "" ? 0px : -10px * Theme.s) : root.height * (d.age == "" ? 0.62 : 0.56);
+        height: stacked ? root.height : root.height * 0.26;
+        horizontal-alignment: lead ? left : center;
+        text: d.title; font-size: fs; font-weight: 700;
+    }
+    if d.age != "": Label {
+        x: lead ? root.height * 0.24 + isize + 14px * Theme.s : 8px * Theme.s;
+        width: root.width - self.x - 12px * Theme.s;
+        y: stacked ? root.height / 2 + fs * 0.6 - 8px * Theme.s : root.height * 0.78;
+        height: 20px * Theme.s;
+        horizontal-alignment: lead ? left : center;
+        text: d.age; font-size: 15px * Theme.s; color: Theme.muted;
+    }
+    ta := TouchArea { enabled: d.available; clicked => { Act.request("button", d.uid, "", d.title + "?", d.confirm); } }
+}
+
+component SwitchTile inherits Rectangle {
+    in property <Tile> d;
+    property <bool> wide: root.width > root.height * 1.6;
+    property <length> isize: d.bare ? 0px : min(root.width * 0.4, root.height * (wide ? 0.40 : d.plain ? 0.38 : 0.33));
+    property <length> fs: min(max(min(root.height * 0.15, root.width * (wide ? 0.068 : 0.11)), 17px * Theme.s), 28px * Theme.s);
+    property <length> toggle: min(max(root.height * (wide ? 0.28 : 0.17), 22px * Theme.s), 42px * Theme.s);
+    property <length> side: toggle * 1.85 + 28px * Theme.s;   // spazio a destra del testo
+    // senza levetta icona e scritte formano un blocco unico, centrato nel riquadro
+    property <length> gap: d.bare ? 0px : wide ? 12px * Theme.s : root.height * 0.05;
+    property <length> text-w: min(max(title.preferred-width, status.preferred-width) + 2px, root.width - isize - gap - 28px * Theme.s);
+    property <length> start-x: d.plain ? (root.width - isize - gap - text-w) / 2 : root.height * 0.15;
+    property <length> start-y: (root.height - isize - gap - fs * 2.5) / 2;
+    opacity: d.available ? 1 : 0.5;
+    Frame { source: d.on ? Theme.tile-on : Theme.tile; }
+    if !d.bare: Icon {
+        size: isize; source: d.icon;
+        x: wide ? start-x : (root.width - self.width) / 2;
+        y: wide ? (root.height - self.height) / 2 : d.plain ? start-y : root.height * 0.09;
+        colorize: d.on ? Theme.accent-text : Theme.text;
+    }
+    title := Label {
+        x: wide ? start-x + isize + (d.bare ? 0px : 12px * Theme.s) : 8px * Theme.s;
+        width: wide ? (d.plain ? text-w : root.width - self.x - side) : root.width - 16px * Theme.s;
+        y: wide ? root.height / 2 - fs * 1.35 : d.plain ? start-y + isize + gap : root.height * (d.bare ? 0.2 : 0.45);
+        height: fs * 1.35;
+        horizontal-alignment: wide && !d.plain ? left : center;
+        text: d.title; font-size: fs; font-weight: 700;
+    }
+    if !d.plain: Toggle {
+        on: d.on; height: toggle;
+        x: wide ? root.width - self.width - 18px * Theme.s : (root.width - self.width) / 2;
+        y: wide ? (root.height - self.height) / 2 : root.height * (d.bare ? 0.43 : 0.64);
+    }
+    status := Label {
+        x: title.x; width: title.width;
+        y: wide ? root.height / 2 + fs * 0.05 : d.plain ? start-y + isize + gap + fs * 1.35 : root.height * (d.bare ? 0.68 : 0.83);
+        height: fs * 1.15;
+        horizontal-alignment: title.horizontal-alignment;
+        text: d.state; font-size: fs * 0.78; color: d.on ? Theme.accent-text : Theme.muted;
+    }
+    TouchArea {
+        enabled: d.available;
+        clicked => { Act.request("switch", d.uid, d.on ? "off" : "on", (d.on ? "Spegnere " : "Accendere ") + d.title + "?", d.confirm); }
+    }
+}
+
+component SensorTile inherits Rectangle {
+    in property <Tile> d;
+    property <bool> wide: root.width > root.height * 1.35;
+    property <bool> mid: d.bare && !d.has-gauge;   // solo scritte: al centro
+    property <bool> stacked: wide || mid;
+    // la riga del tempo prende posto in basso: in alto se largo, altrimenti si accorcia il resto
+    property <length> lift: d.age != "" && stacked ? 9px * Theme.s : 0px;
+    property <length> ch: root.height - (d.age != "" && !stacked ? 22px * Theme.s : 0px);
+    property <length> isize: mid ? 0px : d.has-gauge ? min(root.width * 0.62, ch * (wide ? 0.78 : 0.5)) : min(root.width * 0.4, ch * (wide ? 0.44 : 0.3));
+    property <length> fs: min(max(min(ch * (mid ? 0.3 : 0.24), root.width * (mid ? 0.17 : 0.13)), 22px * Theme.s), 54px * Theme.s);
+    property <length> ts: min(max(fs * 0.55, 16px * Theme.s), 24px * Theme.s);
+    property <length> text-x: wide && !mid ? root.height * 0.14 + isize + 12px * Theme.s : 8px * Theme.s;
+    opacity: d.available ? 1 : 0.5;
+    Frame { source: Theme.tile; }
+    if d.has-gauge: Image {
+        width: isize; height: isize; source: d.gauge; image-fit: contain;
+        x: wide ? root.height * 0.14 : (root.width - self.width) / 2;
+        y: wide ? (root.height - self.height) / 2 : ch * 0.06;
+    }
+    if !d.bare: Icon {
+        size: d.has-gauge ? isize * 0.42 : isize; source: d.icon;
+        x: wide ? root.height * 0.14 + (isize - self.width) / 2 : (root.width - self.width) / 2;
+        y: wide ? (root.height - self.height) / 2 : ch * (d.has-gauge ? 0.06 : 0.1) + (isize - self.height) / 2;
+        colorize: Theme.accent-text;
+    }
+    Label {
+        x: text-x; width: root.width - text-x - 10px * Theme.s;
+        y: stacked ? root.height / 2 - (fs + ts) * 0.65 - lift : ch * 0.58 - fs * 0.1;
+        height: fs * 1.25;
+        horizontal-alignment: wide && !mid ? left : center;
+        text: d.value + (d.unit != "" ? " " + d.unit : ""); font-size: fs; font-weight: 700;
+    }
+    name := Label {
+        x: text-x; width: root.width - text-x - 10px * Theme.s;
+        y: stacked ? root.height / 2 + (fs - ts) * 0.6 - lift : ch * 0.8;
+        height: ts * 1.3;
+        horizontal-alignment: wide && !mid ? left : center;
+        text: d.title; font-size: ts; color: Theme.muted;
+    }
+    if d.age != "": Label {
+        x: text-x; width: name.width; y: name.y + name.height - 1px * Theme.s; height: 17px * Theme.s;
+        horizontal-alignment: wide && !mid ? left : center;
+        text: d.age; font-size: 14px * Theme.s; color: Theme.muted;
+    }
+}
+
+component LockTile inherits Rectangle {
+    in property <Tile> d;
+    property <length> pad: 16px * Theme.s;
+    property <length> btn: min(max(root.height * 0.34, 40px * Theme.s), 72px * Theme.s);
+    property <length> isize: min(root.height - btn - 3 * pad, 80px * Theme.s);
+    opacity: d.available ? 1 : 0.5;
+    Frame { source: Theme.tile; }
+    if !d.bare: Icon { size: isize; x: pad * 1.4; y: pad; source: d.icon; colorize: d.on ? Theme.accent-text : Theme.amber; }
+    Label {
+        x: d.bare ? pad * 1.4 : pad * 2 + isize; width: root.width - self.x - pad;
+        y: pad + isize / 2 - 28px * Theme.s; height: 30px * Theme.s;
+        text: d.title; font-size: 24px * Theme.s; font-weight: 700; horizontal-alignment: left;
+    }
+    Label {
+        x: d.bare ? pad * 1.4 : pad * 2 + isize; width: root.width - self.x - pad;
+        y: pad + isize / 2 + 2px * Theme.s; height: 26px * Theme.s;
+        text: d.state; font-size: 20px * Theme.s; horizontal-alignment: left; color: d.on ? Theme.accent-text : Theme.amber;
+    }
+    HudButton {
+        x: pad; y: root.height - btn - pad; width: (root.width - 2.6 * pad) / 2; height: btn;
+        text: "Apri"; enabled: d.available;
+        clicked => { Act.request("unlock", d.uid, "", "Aprire " + d.title + "?", d.confirm); }
+    }
+    HudButton {
+        x: root.width - self.width - pad; y: root.height - btn - pad; width: (root.width - 2.6 * pad) / 2; height: btn;
+        text: "Chiudi"; enabled: d.available;
+        clicked => { Act.request("lock", d.uid, "", "Chiudere " + d.title + "?", d.confirm); }
+    }
+}
+
+component CameraTile inherits Rectangle {
+    in property <Tile> d;
+    property <length> u: 1px * Theme.s;
+    property <length> pad: 10 * u;
+    property <length> bar: min(40 * u, root.height * 0.24);
+    property <Cam> c: Cams.list[d.cam];
+    Frame { source: Theme.tile; }
+    Rectangle {
+        x: pad; y: pad; width: root.width - 2 * pad; height: root.height - 2 * pad;
+        clip: true;   // senza angoli tondi: costerebbero un passaggio in più della GPU a ogni immagine
+        if c.ready: Image { width: 100%; height: 100%; source: c.picture; image-fit: cover; opacity: c.status == "" ? 1 : 0.35; }
+        if !c.ready: Icon { size: min(parent.width, parent.height) * 0.3; x: (parent.width - self.width) / 2; y: parent.height * 0.16; source: d.icon; colorize: Theme.muted; }
+        if c.status != "": Label {
+            x: 10 * u; width: parent.width - 20 * u; y: parent.height * 0.42; height: parent.height - bar - self.y;
+            text: c.status; font-size: min(21 * u, root.width * 0.07); wrap: word-wrap; overflow: clip;
+            color: c.ready ? white : Theme.text;
+        }
+        Rectangle {
+            y: parent.height - self.height; height: bar; background: #000000a0;
+            Label { x: 12 * u; width: parent.width - 24 * u - (d.live ? 84 * u : d.age != "" ? 96 * u : 0px); height: 100%; text: d.title; font-size: min(21 * u, bar * 0.55); font-weight: 700; horizontal-alignment: left; color: white; }
+            if d.age != "": Label { x: parent.width - 104 * u; width: 92 * u; height: 100%; text: d.age; font-size: min(16 * u, bar * 0.45); color: white; horizontal-alignment: right; }
+            if d.live && c.ready && c.status == "": Rectangle {
+                x: parent.width - 82 * u; width: 74 * u;
+                Rectangle { x: 0px; y: (parent.height - self.height) / 2; width: 10 * u; height: 10 * u; border-radius: 5 * u; background: #ff4d4d; }
+                Label { x: 16 * u; width: 56 * u; height: 100%; text: "LIVE"; font-size: 17 * u; font-weight: 700; color: white; horizontal-alignment: left; }
+            }
+        }
+    }
+    TouchArea { clicked => { Act.request("camera", d.uid, "", "", false); } }
+}
+
+component CameraFull inherits Rectangle {
+    property <length> u: 1px * Theme.s;
+    property <Cam> c: Cams.list[Cams.full];
+    background: black;
+    TouchArea { clicked => { Cams.close(); } }
+    if c.ready: Image { width: 100%; height: 100%; source: c.picture; image-fit: contain; opacity: c.status == "" ? 1 : 0.4; }
+    if c.status != "": Label { x: 40 * u; width: parent.width - 80 * u; height: 100%; text: c.status; font-size: 30 * u; font-weight: 700; wrap: word-wrap; color: white; }
+    Rectangle {
+        y: 0px; height: 76 * u; background: #00000090;
+        Label { x: 28 * u; width: parent.width - (Cams.has-audio ? 500 * u : 150 * u); height: 100%; text: Cams.full-title; font-size: 28 * u; font-weight: 700; horizontal-alignment: left; color: white; }
+    }
+    if Cams.has-audio: Rectangle {
+        x: parent.width - 460 * u; y: 0px; width: 460 * u; height: 76 * u;
+        TouchArea { }   // un tocco fra i pulsanti non deve chiudere il video
+        HudButton {
+            x: 0px; y: 8 * u; width: 76 * u; height: 60 * u;
+            has-icon: true; icon: Theme.i-minus; enabled: Cams.volume > 0;
+            clicked => { Cams.change-volume(-1); }
+        }
+        Label {
+            x: 78 * u; width: 88 * u; height: 100%; text: Cams.volume + "%"; font-size: 24 * u; font-weight: 700;
+            color: white; opacity: Cams.muted ? 0.45 : 1;
+        }
+        HudButton {
+            x: 168 * u; y: 8 * u; width: 76 * u; height: 60 * u;
+            has-icon: true; icon: Theme.i-plus; enabled: Cams.volume < 100;
+            clicked => { Cams.change-volume(1); }
+        }
+    }
+    if Cams.has-audio: HudButton {
+        x: parent.width - 188 * u; y: 8 * u; width: 76 * u; height: 60 * u;
+        has-icon: true; icon: Cams.muted ? Cams.i-mute : Cams.i-volume; selected: !Cams.muted;
+        clicked => { Cams.toggle-audio(); }
+    }
+    HudButton { x: parent.width - 96 * u; y: 8 * u; width: 76 * u; height: 60 * u; text: "✕"; font: 28 * u; clicked => { Cams.close(); } }
+}
+
+component ClimateTile inherits Rectangle {
+    in property <Tile> d;
+    property <length> u: 1px * Theme.s;
+    property <length> pad: 20 * u;
+    property <bool> full: root.width >= 300 * u && root.height >= 230 * u;
+    property <bool> show-modes: full && d.modes.length > 0 && root.height >= 300 * u;
+    property <bool> show-fans: full && d.fans.length > 0 && root.height >= (show-modes ? 380 * u : 300 * u);
+    property <length> body-y: 66 * u;
+    property <length> body-h: root.height - body-y - (show-modes ? 98 * u : 0px) - (show-fans ? 66 * u : 0px) - 16 * u;
+    // con poco spazio in larghezza l'indicatore circolare non c'è
+    property <bool> roomy: root.width >= 520 * u && d.has-gauge;
+    property <length> g: min(body-h, root.width * 0.24);
+    property <length> right-x: roomy ? root.width * 0.52 : pad;
+    property <length> right-w: root.width - right-x - pad;
+    property <length> step: min(min(body-h * 0.6, 72 * u), right-w * 0.26);
+    opacity: d.available ? 1 : 0.5;
+    Frame { source: Theme.panel; }
+
+    if full: Heading { x: pad; y: 12 * u; width: root.width - 2 * pad; text: d.title; }
+    // stato (o ambiente, se non c'è l'indicatore) a destra del titolo
+    if full: Label {
+        x: root.width * 0.5; width: root.width * 0.5 - pad - 4 * u; y: 14 * u; height: 32 * u;
+        horizontal-alignment: right; font-size: 19 * u;
+        text: roomy ? d.state : d.state + (d.state != "" ? " · " : "") + d.value + " °C";
+        color: d.warm ? Theme.amber : Theme.accent-text;
+    }
+    if full && d.age != "": Label { x: root.width * 0.5; width: root.width * 0.5 - pad - 4 * u; y: 55 * u; height: 20 * u; horizontal-alignment: right; text: d.age; font-size: 15 * u; color: Theme.muted; }
+    if full && roomy: Image { x: pad; y: body-y + (body-h - g) / 2; width: g; height: g; source: d.gauge; image-fit: contain; }
+    if full && roomy && !d.bare: Icon { size: g * 0.42; x: pad + (g - self.width) / 2; y: body-y + (body-h - self.height) / 2; source: d.icon; colorize: d.warm ? Theme.amber : Theme.text; }
+    if full && roomy: Label {
+        x: pad + g + 6 * u; width: right-x - self.x - 6 * u; y: body-y + body-h / 2 - 34 * u; height: 44 * u;
+        text: d.value + " °C"; font-size: min(36 * u, self.width * 0.24); font-weight: 700;
+    }
+    if full && roomy: Label {
+        x: pad + g + 6 * u; width: right-x - self.x - 6 * u; y: body-y + body-h / 2 + 12 * u; height: 24 * u;
+        text: "ambiente"; font-size: 18 * u; color: Theme.muted;
+    }
+    if full && d.has-target: HudButton {
+        x: right-x; y: body-y + (body-h - step) / 2; width: step; height: step;
+        has-icon: true; icon: Theme.i-minus; enabled: d.available;
+        clicked => { Act.request("step", d.uid, "-1", "", false); }
+    }
+    if full && d.has-target: Label {
+        x: right-x + step; width: right-w - 2 * step; y: body-y; height: body-h - 14 * u;
+        text: d.target + " °C"; font-size: min(46 * u, self.width * 0.235); font-weight: 700;
+    }
+    if full && d.has-target: Label {
+        x: right-x + step; width: right-w - 2 * step; y: body-y + body-h / 2 + 18 * u; height: 24 * u;
+        text: "impostata"; font-size: 17 * u; color: Theme.muted;
+    }
+    if full && d.has-target: HudButton {
+        x: right-x + right-w - step; y: body-y + (body-h - step) / 2; width: step; height: step;
+        has-icon: true; icon: Theme.i-plus; enabled: d.available;
+        clicked => { Act.request("step", d.uid, "1", "", false); }
+    }
+    if show-modes: Rectangle {
+        x: pad - 4 * u; width: root.width - 2 * self.x; height: 90 * u;
+        y: root.height - (show-fans ? 66 * u : 0px) - self.height - 14 * u;
+        for m[i] in d.modes: HudButton {
+            width: parent.width / d.modes.length - 4 * u; height: 100%;
+            x: i * parent.width / d.modes.length + 2 * u;
+            text: d.mode-labels[i]; has-icon: true; icon: d.mode-icons[i]; font: min(18 * u, self.width * 0.2);
+            selected: d.mode == m; warm: m == "heat"; enabled: d.available;
+            clicked => { Act.request("mode", d.uid, m, "", false); }
+        }
+    }
+    if show-fans: Rectangle {
+        x: pad - 4 * u; width: root.width - 2 * self.x; height: 56 * u;
+        y: root.height - self.height - 16 * u;
+        Label { x: 4 * u; width: 90 * u; height: 100%; text: "Ventola"; font-size: 19 * u; color: Theme.muted; horizontal-alignment: left; }
+        for m[i] in d.fans: HudButton {
+            width: (parent.width - 94 * u) / d.fans.length - 4 * u; height: 100%;
+            x: 94 * u + i * (parent.width - 94 * u) / d.fans.length + 2 * u;
+            text: d.fan-labels[i]; font: min(19 * u, self.width * 0.2);
+            selected: d.fan == m; enabled: d.available;
+            clicked => { Act.request("fan", d.uid, m, "", false); }
+        }
+    }
+
+    // versione compatta: titolo, ambiente, impostata con − e +
+    property <length> cb: min(root.height * 0.3, 60 * u);
+    if !full: Label { x: 10 * u; width: root.width - 20 * u; y: root.height * (d.age == "" ? 0.08 : 0.05); height: root.height * 0.18; text: d.title; font-size: min(24 * u, self.height * 0.8); font-weight: 700; }
+    if !full && d.age != "": Label { x: 10 * u; width: root.width - 20 * u; y: root.height * 0.22; height: root.height * 0.11; text: d.age; font-size: min(15 * u, self.height * 0.85); color: Theme.muted; }
+    if !full: Label { x: 10 * u; width: root.width - 20 * u; y: root.height * (d.age == "" ? 0.27 : 0.32); height: root.height * (d.age == "" ? 0.3 : 0.26); text: d.value + " °C"; font-size: min(44 * u, min(self.height * 0.8, self.width * 0.2)); font-weight: 700; color: d.warm ? Theme.amber : Theme.text; }
+    if !full && d.has-target: HudButton {
+        x: 14 * u; width: root.width * 0.28; y: root.height - cb - 14 * u; height: cb;
+        has-icon: true; icon: Theme.i-minus; enabled: d.available;
+        clicked => { Act.request("step", d.uid, "-1", "", false); }
+    }
+    if !full && d.has-target: Label { x: root.width * 0.3; width: root.width * 0.4; y: root.height - cb - 14 * u; height: cb; text: d.target + "°"; font-size: min(26 * u, self.width * 0.26); font-weight: 700; color: Theme.accent-text; }
+    if !full && d.has-target: HudButton {
+        x: root.width - self.width - 14 * u; width: root.width * 0.28; y: root.height - cb - 14 * u; height: cb;
+        has-icon: true; icon: Theme.i-plus; enabled: d.available;
+        clicked => { Act.request("step", d.uid, "1", "", false); }
+    }
+}
+
+export component AppWindow inherits Window {
+    preferred-width: 800px;
+    preferred-height: 1280px;
+    title: "tab3-gui";
+    default-font-family: "Tab3 Sans";
+    default-font-size: 22px * Theme.s;
+    background: @linear-gradient(180deg, Theme.bg2 0%, Theme.bg 30%, Theme.bg 70%, Theme.bg2 100%);
+
+    in property <string> clock: "--:--";
+    in property <string> date;
+    in property <string> panel-title: "CASA";
+    in property <string> ip;               // indirizzo del tablet, vuoto = senza rete
+    in property <image> panel-icon;
+    in property <bool> connected;
+    in property <int> battery: -1;        // percentuale, -1 = sconosciuta
+    in property <bool> charging;
+    in property <[Tile]> tiles;
+    in property <[Tab]> tabs;
+    in property <int> current-tab;
+    in property <string> message;         // avviso al centro (nessun layout, errore)
+    in property <bool> screen-off;
+    callback tab-selected(int);
+
+    property <length> u: 1px * Theme.s;
+    property <bool> narrow: root.width < 1000 * u;
+
+    // Con una telecamera a schermo intero il resto non si disegna: raddoppierebbe il lavoro
+    property <bool> shown: Cams.full < 0;
+
+    // Barra superiore
+    Rectangle {
+        visible: root.shown;
+        x: 10 * u; y: 10 * u; width: root.width - 20 * u; height: 76 * u;
+        Frame { source: Theme.panel; }
+        Rectangle { x: parent.width * 0.26; width: parent.width * 0.48; height: 4 * u; y: parent.height - 9 * u; background: Theme.accent; border-radius: 2 * u; }
+        Icon { x: 26 * u; y: 17 * u; size: 40 * u; source: root.panel-icon; colorize: Theme.accent-text; }
+        Rectangle { x: 80 * u; y: 20 * u; width: 1px; height: 34 * u; background: Theme.muted; }
+        title := Label { x: 96 * u; y: 0px; height: 72 * u; width: min(self.preferred-width, root.width * (narrow ? 0.2 : 0.3)); text: root.panel-title; font-size: 28 * u; font-weight: 700; horizontal-alignment: left; }
+        if root.ip != "": Rectangle { x: title.x + title.width + 14 * u; y: 20 * u; width: 1px; height: 34 * u; background: Theme.muted; }
+        if root.ip != "": Label { x: title.x + title.width + 28 * u; y: 0px; height: 72 * u; width: 170 * u; text: root.ip; font-size: 20 * u; color: Theme.muted; horizontal-alignment: left; }
+        HorizontalLayout {
+            x: parent.width - self.width - 26 * u; width: self.preferred-width; height: 72 * u;
+            spacing: 14 * u;
+            Text { text: root.clock; font-size: 34 * u; font-weight: 700; color: Theme.text; vertical-alignment: center; }
+            if !narrow: Text { text: root.date; font-size: 20 * u; color: Theme.muted; vertical-alignment: center; }
+            if root.battery >= 0: Text {
+                text: root.battery + "%" + (root.charging ? " +" : "");
+                font-size: 20 * u; vertical-alignment: center;
+                color: root.battery < 20 && !root.charging ? Theme.amber : Theme.muted;
+            }
+            Rectangle {
+                width: 14 * u;
+                Rectangle { width: 14 * u; height: 14 * u; border-radius: 7 * u; background: root.connected ? #2bf53c : #ff4d4d; }
+            }
+            Text { text: root.connected ? "Online" : "Offline"; font-size: 20 * u; color: Theme.text; vertical-alignment: center; }
+        }
+    }
+
+    // Elementi della scheda
+    for t in root.tiles: Rectangle {
+        x: t.x; y: t.y; width: t.w; height: t.h;
+        visible: root.shown;
+        if t.kind == "panel": PanelTile { width: 100%; height: 100%; d: t; }
+        if t.kind == "button": ButtonTile { width: 100%; height: 100%; d: t; }
+        if t.kind == "switch": SwitchTile { width: 100%; height: 100%; d: t; }
+        if t.kind == "sensor": SensorTile { width: 100%; height: 100%; d: t; }
+        if t.kind == "climate": ClimateTile { width: 100%; height: 100%; d: t; }
+        if t.kind == "lock": LockTile { width: 100%; height: 100%; d: t; }
+        if t.kind == "camera": CameraTile { width: 100%; height: 100%; d: t; }
+    }
+
+    if root.message != "": Rectangle {
+        width: min(root.width - 80 * u, 700 * u); height: 260 * u;
+        Frame { source: Theme.dialog; }
+        Label { x: 40 * u; width: parent.width - 80 * u; height: 100%; text: root.message; font-size: 26 * u; wrap: word-wrap; overflow: clip; }
+    }
+
+    // Barra delle schede (scorre se non entrano)
+    if root.tabs.length > 0: Rectangle {
+        property <length> tab-w: max((self.width - 20 * u) / root.tabs.length, 190 * u);
+        x: 10 * u; y: root.height - self.height - 10 * u; width: root.width - 20 * u; height: 88 * u;
+        visible: root.shown;
+        Frame { source: Theme.panel; }
+        Flickable {
+            x: 10 * u; width: parent.width - 20 * u; height: 100%;
+            content-width: tab-w * root.tabs.length;
+            content-height: self.height;
+            for t[i] in root.tabs: Rectangle {
+                property <bool> active: i == root.current-tab;
+                x: i * tab-w; width: tab-w; height: 100%;
+                Icon { x: 16 * u; y: (parent.height - self.height) / 2; size: 38 * u; source: t.icon; colorize: active ? Theme.accent-text : Theme.text; }
+                Label { x: 64 * u; width: parent.width - 72 * u; height: 100%; text: t.name; font-size: 22 * u; font-weight: active ? 700 : 400; horizontal-alignment: left; color: active ? Theme.accent-text : Theme.text; }
+                if i > 0: Rectangle { x: 0px; y: 24 * u; width: 1px; height: 40 * u; background: Theme.muted; opacity: 0.7; }
+                if active: Rectangle { x: 14 * u; width: parent.width - 28 * u; y: parent.height - 12 * u; height: 5 * u; border-radius: 2 * u; background: Theme.accent; }
+                TouchArea { clicked => { root.tab-selected(i); } }
+            }
+        }
+    }
+
+    // Telecamera a schermo intero
+    if Cams.full >= 0: CameraFull { width: 100%; height: 100%; }
+
+    // Finestra di conferma
+    if Act.ask: Rectangle {
+        background: #000000b0;
+        TouchArea { }   // blocca i tocchi sotto
+        Rectangle {
+            width: min(640 * u, root.width - 60 * u); height: 320 * u;
+            Frame { source: Theme.dialog; }
+            Label { x: 40 * u; width: parent.width - 80 * u; y: 24 * u; height: 160 * u; text: Act.ask-text; font-size: 30 * u; font-weight: 700; wrap: word-wrap; overflow: clip; }
+            HudButton { x: 36 * u; width: parent.width / 2 - 48 * u; y: 204 * u; height: 80 * u; font: 26 * u; text: "Annulla"; clicked => { Act.ask = false; } }
+            HudButton { x: parent.width / 2 + 12 * u; width: parent.width / 2 - 48 * u; y: 204 * u; height: 80 * u; font: 26 * u; text: "Conferma"; selected: true; warm: true; clicked => { Act.confirmed(); } }
+        }
+    }
+
+    // Schermo spento: velo nero che assorbe il tocco di riaccensione
+    if root.screen-off: Rectangle {
+        background: black;
+        TouchArea { }
+    }
+}

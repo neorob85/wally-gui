@@ -1,0 +1,40 @@
+[package]
+name = "tab3-gui"
+version = "0.5.11"
+edition = "2024"
+description = "Pannello HUD per MQTT/Home Assistant su tablet con postmarketOS (Slint su KMS)"
+
+[features]
+# kms: sul tablet, disegna direttamente su DRM/KMS e legge il touch con libinput
+default = ["kms"]
+kms = ["slint/backend-linuxkms-noseat", "slint/backend-linuxkms-libinput", "slint/unstable-libinput-09", "dep:input"]
+# desktop: per provare l'interfaccia sul PC, in una finestra o senza (vedi src/offscreen.rs)
+desktop = ["slint/backend-winit"]
+
+[dependencies]
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-18", "renderer-software", "renderer-femtovg"] }
+# stessa versione usata da Slint: serve per calibrare il touchscreen quando lo schermo è ruotato
+input = { version = "0.10", default-features = false, optional = true }
+rumqttc = { version = "0.25.1", default-features = false }   # MQTT senza TLS (rete locale)
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+libc = "0.2"   # decoder video e audio: chiamate dirette al kernel
+retina = "0.4.22"                       # flusso RTSP delle telecamere
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "sync", "macros"] }
+url = "2"
+futures-util = { version = "0.3", default-features = false }
+symphonia-core = { version = "0.6.1", default-features = false }
+symphonia-codec-aac = { version = "0.6.1", default-features = false }   # audio delle telecamere
+ureq = { version = "3", default-features = false }                     # immagini singole via HTTP
+http-auth = "0.1.10"                                                     # immagini protette (già usata da retina)
+zune-jpeg = "0.5"
+png = "0.18"   # screenshot per il composer (già usata da Slint)
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

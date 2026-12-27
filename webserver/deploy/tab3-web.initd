@@ -1,0 +1,23 @@
+#!/sbin/openrc-run
+# Pannello web di configurazione tab3-web: gira come root, viene riavviato se termina.
+
+name="tab3-web"
+description="Pannello web di configurazione del tablet"
+
+command="/opt/tab3/current/tab3-web"
+supervisor="supervise-daemon"
+respawn_delay=3
+respawn_max=0
+output_log="/var/log/tab3-web.log"
+error_log="/var/log/tab3-web.log"
+
+depend() {
+	need localmount loopback
+	after udev iwd
+}
+
+start_pre() {
+	# il log non deve crescere all'infinito
+	[ -f "$output_log" ] && [ "$(wc -c < "$output_log")" -gt 1048576 ] && mv -f "$output_log" "$output_log.1"
+	return 0
+}

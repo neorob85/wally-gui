@@ -1,0 +1,4 @@
+Tab3Sans-Regular.ttf e Tab3Sans-Bold.ttf sono ricavati da Cantarell
+(Copyright 2019 The Cantarell Project Authors, https://gitlab.gnome.org/GNOME/cantarell-fonts):
+due pesi fissi, solo caratteri latini, contorni TrueType, nome cambiato.
+Licenza: SIL Open Font License 1.1 — http://scripts.sil.org/OFL

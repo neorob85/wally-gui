@@ -12,7 +12,9 @@ respawn_delay=3
 respawn_max=0
 output_log="/var/log/wally/gui.log"
 error_log="/var/log/wally/gui.log"
-export HOME=/var/lib/wally/state
+# HOME cannot be set here: supervise-daemon replaces it with the home of the user, /var/lib/wally,
+# where the app cannot write. The font cache (fontconfig) goes in the state folder instead.
+export XDG_CACHE_HOME=/var/lib/wally/state/cache
 
 depend() {
 	need localmount

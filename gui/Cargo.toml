@@ -1,6 +1,6 @@
 [package]
 name = "wally-gui"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 description = "HUD wall panel for MQTT/Home Assistant on postmarketOS tablets (Slint on KMS)"
 

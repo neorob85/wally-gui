@@ -141,7 +141,7 @@ wally ALL=(root) NOPASSWD: /usr/sbin/poweroff, /usr/sbin/reboot
 
 Il servizio `webserver/deploy/wally-gui.initd` viene installato da `setup.sh` come `/etc/init.d/wally-gui`:
 
-- gira come utente di sistema `wally` (HOME `/var/lib/wally/state`) sotto `supervise-daemon`, che lo
+- gira come utente di sistema `wally` (cache dei caratteri in `/var/lib/wally/state/cache`) sotto `supervise-daemon`, che lo
   riavvia dopo 3 s se termina;
 - prima di partire crea `/run/wally` e scollega la console di testo del kernel (fbcon,
   `/sys/class/vtconsole/vtcon1/bind` = 0); allo stop la ricollega;

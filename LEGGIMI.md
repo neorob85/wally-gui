@@ -40,7 +40,7 @@ dell'utente del tablet.
 | `/opt/wally/releases/<versione>/`, `/opt/wally/current`, `previous` | programmi | root |
 | `/var/lib/wally/config/` | `gui.toml` (app, compresa la password MQTT), `layout.json`, `web.toml` (pannello) | root, gruppo wally, 0640 (`web.toml` 0600) |
 | `/var/lib/wally/secrets/` | `cameras.json` (telecamere con password) | root, gruppo wally, 0640 |
-| `/var/lib/wally/state/` | stato dell'app, dispositivi trovati, tempi e volumi; è la HOME dell'app | wally |
+| `/var/lib/wally/state/` | stato dell'app, dispositivi trovati, tempi e volumi; anche la cache dei caratteri (`cache/`) | wally |
 | `/run/wally/` | file di comando temporanei tra pannello e app (screenshot, immagini di prova…) | wally, 0770 |
 | `/var/log/wally/` | `gui.log`, `web.log`, `update.log` | — |
 

@@ -109,11 +109,14 @@ pub fn columns(line: &str) -> Vec<String> {
 
 /// Writes a file atomically (temporary file + rename).
 pub fn write_atomic(path: impl AsRef<std::path::Path>, content: &[u8], mode: u32) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let path = path.as_ref();
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
-    std::fs::write(&tmp, content)?;
+    // created with its final mode: a secret is never readable by others, not even for a moment
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(&tmp)?;
+    f.write_all(content)?;
     std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))?;
     std::fs::rename(&tmp, path)
 }

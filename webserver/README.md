@@ -21,7 +21,8 @@ server, `src/util.rs`).
 | Rete | stato Wi‑Fi, ricerca e connessione, reti salvate, IP DHCP/statico, DNS, nome host |
 | Schermo | luminosità fissa o automatica con il sensore di luce (si applica senza riavvio), spegnimento automatico, rotazione |
 | Composer | schermate dell'app con il drag and drop, ricerca dei dispositivi MQTT, schermo reale |
-| App grafica | stato dell'app, broker MQTT, dispositivi che chiedono conferma |
+| MQTT | stato dell'app, broker MQTT, dispositivi che chiedono conferma |
+| NukiHUB | serratura Nuki e keypad via Bluetooth, con le entità in Home Assistant |
 | Data e ora | fuso orario, NTP (servizio `ntpd`), data e ora manuali |
 | Accesso | password di `user` (SSH) e `root`, chiavi SSH autorizzate di `user` |
 | Servizi | servizi OpenRC: stato, avvio/arresto/riavvio, avvio automatico |
@@ -41,10 +42,11 @@ server, `src/util.rs`).
 | `src/cameras_api.rs` | elenco e prova delle telecamere; la password non viene mai restituita |
 | `src/onvif.rs` | legge dalla telecamera i flussi disponibili (solo durante la configurazione) |
 | `src/composer.rs` | layout, ricerca dei dispositivi e ascolto dei topic, screenshot |
+| `src/nuki/` | NukiHUB: `proto.rs` messaggi e cifratura, `ble.rs` Bluetooth (BlueZ), `mod.rs` collegamento e API, `ha.rs` MQTT e discovery |
 | `src/update.rs` | pacchetti firmware, verifica SHA‑256, attivazione con ritorno automatico |
 | `src/term.rs` | terminale web |
 | `src/util.rs` | scrittura atomica dei file, lingua delle risposte (`tr!`) |
-| `web/` | `index.html`, `app.css`, `app.js` (senza framework), `i18n.js` (traduzioni), `vendor/` xterm.js 6.0.0 |
+| `web/` | `index.html`, `app.css`, `app.js` (senza framework), `composer.js`, `nuki.js`, `i18n.js` (traduzioni), `vendor/` xterm.js 6.0.0 |
 | `deploy/` | `setup.sh` (installazione e passaggio da tab3), servizi OpenRC `wally-web.initd` e `wally-gui.initd`, regola udev della retroilluminazione |
 | `scripts/crea-pacchetto.sh` | compila app e pannello e crea il pacchetto firmware |
 
@@ -63,6 +65,33 @@ ai topic; «Salva sul tablet» scrive `layout.json` e l'app si aggiorna da sola.
 
 Prova sul PC: `WALLY_DATA=/cartella/di/prova wally-web` mette in quella cartella configurazione, dati,
 file temporanei e log, e ascolta solo su 127.0.0.1.
+
+## NukiHUB (dalla 0.7.0)
+
+Porting della parte di [Nuki Hub](https://github.com/technyon/nuki_hub) (licenza MIT) che gestisce la
+serratura e il keypad. Senza una serratura associata non fa nulla e non usa il Bluetooth.
+
+- **Associazione**: dalla pagina, con il pulsante della serratura. Modelli fino al 4.0 (associazione
+  classica) e Ultra/Go/5.0 Pro (con il PIN a 6 cifre). Il tablet si registra come *bridge*; se la
+  serratura usa già un Nuki Bridge o il suo Wi‑Fi/Thread si registra come *app*.
+- **PIN di sicurezza**: serve per keypad, impostazioni e registro accessi. Se la serratura lo rifiuta
+  non viene riprovato, perché dopo alcuni errori la serratura si blocca.
+- **Stato**: la serratura segnala i cambiamenti nei suoi annunci Bluetooth; in più viene letta ogni
+  30 minuti (configurazione ogni ora). Il tablet si collega solo per il tempo necessario.
+- **Porta**: un comando già inviato non viene mai ripetuto; se la serratura non si raggiunge entro
+  20 secondi il comando è annullato; i comandi MQTT *retained* sono ignorati.
+- **Keypad**: codici (aggiunta, modifica, giorni e orari, eliminazione), nomi ed eliminazione delle
+  impronte, impostazioni. Chiavi NFC e nuove impronte si aggiungono solo con l'app Nuki. Le cifre dei
+  codici non arrivano mai al browser, a MQTT o ai registri.
+- **MQTT**: broker e prefisso della pagina *MQTT*. Topic `wally/<nome tablet>/nuki/<dato>`, comandi in
+  `wally/<nome tablet>/nuki/set/<dato>`, disponibilità in `…/available`. Le entità si creano da sole;
+  spariscono quando si elimina un codice o si dissocia la serratura.
+- **File**: chiavi e PIN in `/var/lib/wally/secrets/nuki.json` (solo root, **non** entra nel backup);
+  elenco dei topic pubblicati in `/var/lib/wally/state/nuki-topics.json`.
+- Prova del solo collegamento sul tablet, senza comandi:
+  `NUKI=<indirizzo> <programma di prova> --ignored --nocapture real_lock`.
+
+> ⚠️ Il pannello non ha login: chiunque sia nella rete può aprire la porta da questa pagina.
 
 ## Firmware e aggiornamenti
 

@@ -8,6 +8,7 @@ mod cameras_api;
 mod onvif;
 mod composer;
 mod gui;
+mod nuki;
 mod settings;
 mod sys;
 mod term;
@@ -102,6 +103,7 @@ async fn main() {
         .route("/gui/cameras", get(cameras_api::list).post(cameras_api::save))
         .route("/gui/cameras/onvif", post(cameras_api::onvif))
         .route("/gui/cameras/test", post(cameras_api::test))
+        .route("/nuki", get(nuki::status).post(nuki::command))
         .route("/update", get(update::info))
         .route("/update/settings", post(update::settings_set))
         .route("/update/check", post(update::check))
@@ -114,6 +116,7 @@ async fn main() {
     let app = Router::new().nest("/api", api).fallback(static_handler);
 
     tokio::spawn(update::auto_loop());
+    nuki::start();
 
     // during tests on a PC only from this computer: the panel has no login and offers a terminal
     let ip = if settings::test_root().is_some() { "127.0.0.1" } else { "0.0.0.0" };

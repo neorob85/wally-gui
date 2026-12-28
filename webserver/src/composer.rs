@@ -84,7 +84,7 @@ fn broker() -> Result<Broker, ApiError> {
     let s = |k: &str| m.get(k).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let host = s("host");
     if host.is_empty() {
-        return Err(ApiError::bad(tr!("set up the MQTT broker first, in the «Display app» page", "prima va impostato il broker MQTT nella pagina «App grafica»")));
+        return Err(ApiError::bad(tr!("set up the MQTT broker first, in the «MQTT» page", "prima va impostato il broker MQTT nella pagina «MQTT»")));
     }
     let port = m.get("port").and_then(|v| v.as_integer()).and_then(|p| u16::try_from(p).ok()).unwrap_or(1883);
     // an ID different from the app's and from any other search: with the same ID they would kick each other out

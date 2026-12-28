@@ -297,3 +297,7 @@ details.more pre { background: #f6f8fb; border: 1px solid var(--line); padding: 
   .span-2 { grid-column: auto; }
   .topbar-right .pill:not(:first-child) { display: none; }
 }
+
+/* NukiHUB */
+.steps { margin: 0 0 18px; padding-left: 20px; display: grid; gap: 6px; }
+.alert > .spin { width: 16px; height: 16px; flex: none; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }

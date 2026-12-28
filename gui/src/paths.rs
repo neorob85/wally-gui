@@ -6,6 +6,7 @@
 //! ```text
 //! /var/lib/wally/config/    gui.toml, web.toml, layout.json         root:wally 0640
 //! /var/lib/wally/secrets/   cameras.json                            root:wally 0640
+//!                           nuki.json (NukiHUB: keys of the lock)   root:root  0600
 //! /var/lib/wally/state/     state.json, ages.json, volumes.json,    wally:wally
 //!                           devices.json (data that rebuilds itself)
 //! /run/wally/               request files exchanged by the two programs (RAM, emptied at boot)
@@ -82,6 +83,16 @@ pub fn layout() -> PathBuf {
 /// Addresses and passwords of the cameras.
 pub fn cameras() -> PathBuf {
     if legacy() { Path::new(old::CONFIG).join("cameras.json") } else { data().join("secrets/cameras.json") }
+}
+
+/// NukiHUB (web panel): keys and PIN of the lock, only for root.
+pub fn nuki() -> PathBuf {
+    if legacy() { Path::new(old::ETC).join("nuki.json") } else { data().join("secrets/nuki.json") }
+}
+
+/// NukiHUB: MQTT topics left on the broker, to be able to remove them.
+pub fn nuki_topics() -> PathBuf {
+    if legacy() { Path::new(old::ETC).join("nuki-topics.json") } else { data().join("state/nuki-topics.json") }
 }
 
 /// Data written by the app that rebuilds itself: state, value ages, camera volumes.

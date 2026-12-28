@@ -40,13 +40,14 @@ dell'utente del tablet.
 | `/opt/wally/releases/<versione>/`, `/opt/wally/current`, `previous` | programmi | root |
 | `/var/lib/wally/config/` | `gui.toml` (app, compresa la password MQTT), `layout.json`, `web.toml` (pannello) | root, gruppo wally, 0640 (`web.toml` 0600) |
 | `/var/lib/wally/secrets/` | `cameras.json` (telecamere con password) | root, gruppo wally, 0640 |
+| | `nuki.json` (chiavi e PIN della serratura Nuki) | solo root, 0600 |
 | `/var/lib/wally/state/` | stato dell'app, dispositivi trovati, tempi e volumi; anche la cache dei caratteri (`cache/`) | wally |
 | `/run/wally/` | file di comando temporanei tra pannello e app (screenshot, immagini di prova…) | wally, 0770 |
 | `/var/log/wally/` | `gui.log`, `web.log`, `update.log` | — |
 
 L'app grafica gira con l'utente di sistema **`wally`** (senza password né shell, gruppi video, input,
 audio, render) e può solo leggere la configurazione; il pannello web gira come root. L'utente `user`
-resta quello per SSH. Un backup del pannello contiene tutto ciò che sta in `config/` e `secrets/`.
+resta quello per SSH. Un backup del pannello contiene tutto ciò che sta in `config/` e `secrets/`, tranne `nuki.json`.
 
 ## Compilare
 

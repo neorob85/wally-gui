@@ -171,7 +171,7 @@ L'app fa parte del **firmware Wally** insieme al pannello web (`../webserver`): 
 aggiorna dalla pagina **Updates** del pannello (vedi `../webserver/README.md`).
 Il programma è in `/opt/wally/current/wally-gui`; il servizio è `webserver/deploy/wally-gui.initd`.
 
-Novità della 0.2 (impostabili dal pannello web, sezioni *App grafica* e *Schermo*):
+Novità della 0.2 (impostabili dal pannello web, sezioni *MQTT* e *Schermo*):
 
 - **schede**: automatiche (una per area della discovery) o personalizzate (`[[ui.tabs]]`), scheda «Altro»;
 - **entità nascoste** (`ui.hidden_entities`) e **nomi personalizzati** (`ui.names`);

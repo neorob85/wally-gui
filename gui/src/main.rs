@@ -752,7 +752,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "switch" if arg == "on" => send(&b.command_topic, or(&b.payload_on, "ON")),
                 "switch" => send(&b.command_topic, or(&b.payload_off, "OFF")),
                 "lock" => send(&b.command_topic, or(&b.payload_lock, "LOCK")),
-                "unlock" => send(&b.command_topic, or(&b.payload_unlock, "UNLOCK")),
+                // a lock that can also pull the latch: turning only the key would not open the door
+                "unlock" => send(&b.command_topic, or(&b.payload_open, or(&b.payload_unlock, "UNLOCK"))),
                 "mode" => send(&b.mode_command_topic, &arg),
                 "fan" => send(&b.fan_command_topic, &arg),
                 "step" => {

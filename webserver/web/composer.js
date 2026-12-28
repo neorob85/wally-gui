@@ -37,6 +37,7 @@ const FIELDS = {
     ["min", t("Gauge minimum"), NUM, t("no gauge")], ["max", t("Gauge maximum"), NUM, t("no gauge")], ...F_AVAIL],
   lock: [["state_topic", t("State topic"), TOPIC], ["json_key", t("JSON field of the state"), TEXT, t("empty if not JSON")], ["command_topic", t("Command topic"), TOPIC],
     ["payload_lock", t("Command to lock"), TEXT, "LOCK"], ["payload_unlock", t("Command to unlock"), TEXT, "UNLOCK"],
+    ["payload_open", t("Command to open the door (latch)"), TEXT, t("empty = «Open» only unlocks")],
     ["state_locked", t("«Locked» state"), TEXT, "LOCKED"], ["state_unlocked", t("«Unlocked» state"), TEXT, "UNLOCKED"], ...F_AVAIL],
   climate: [["current_topic", t("Room temperature"), TOPIC], ["target_state_topic", t("Set temperature (state)"), TOPIC], ["target_command_topic", t("Set temperature (command)"), TOPIC],
     ["min", t("f|Minimum"), NUM, "7"], ["max", t("f|Maximum"), NUM, "35"], ["step", t("Step"), NUM, "0.5".replace(".", DEC)],

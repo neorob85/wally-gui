@@ -441,6 +441,7 @@ mod tests {
         // Wally's own composer can use the lock too
         let e = crate::discovery::parse("homeassistant/lock/nuki_5041340f/lock/config", lock).unwrap();
         assert_eq!((e.device.as_str(), e.bind.payload_lock.as_str(), e.bind.state_locked.as_str()), ("Porta", "lock", "locked"));
+        assert_eq!(e.bind.payload_open, "unlatch");
         assert_eq!(e.bind.command_topic, "wally/x/nuki/set/lock");
         assert!(t["homeassistant/switch/nuki_5041340f/code_7/config"].contains("Codice Nonna"));
         assert!(t.contains_key("homeassistant/number/nuki_5041340f/led_brightness/config"));

@@ -4,6 +4,7 @@
 //! Ported from NukiBleEsp32 (https://github.com/I-Connect/NukiBleEsp32, MIT licence), the library of
 //! Nuki Hub (https://github.com/technyon/nuki_hub), based on the Nuki Smart Lock API.
 
+use jiff::{civil::DateTime, tz::TimeZone};
 use crypto_secretbox::{aead::Aead, KeyInit, XSalsa20Poly1305};
 use hmac::Mac;
 use serde::{Deserialize, Serialize};
@@ -234,12 +235,23 @@ fn u32_at(b: &[u8], i: usize) -> u32 {
     b.get(i..i + 4).map_or(0, |x| u32::from_le_bytes(x.try_into().unwrap()))
 }
 
-/// Year (2 bytes), month, day, hour, minute, second → "2026-12-28 10:15:00" ("" if not set)
+/// The lock keeps its dates in UTC; outside this file they are always in the time zone of the tablet.
+/// (The daily hours of a code are not dates, and are passed as they are.)
+fn zone() -> TimeZone {
+    #[cfg(test)]
+    return TimeZone::get("Europe/Rome").unwrap();
+    #[cfg(not(test))]
+    TimeZone::system()
+}
+
+/// Year (2 bytes), month, day, hour, minute, second in UTC → "2026-12-28 10:15:00" local ("" if not set)
 fn time_at(b: &[u8], i: usize) -> String {
-    match b.get(i..i + 7) {
-        Some(t) if u16_at(t, 0) > 0 => format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", u16_at(t, 0), t[2], t[3], t[4], t[5], t[6]),
-        _ => String::new(),
-    }
+    let read = |t: &[u8]| {
+        let [month, day, hour, minute, second] = [2, 3, 4, 5, 6].map(|i| t[i] as i8);
+        let utc = DateTime::new(u16_at(t, 0) as i16, month, day, hour, minute, second, 0).ok()?.to_zoned(TimeZone::UTC).ok()?;
+        Some(utc.with_time_zone(zone()).strftime("%Y-%m-%d %H:%M:%S").to_string())
+    };
+    b.get(i..i + 7).filter(|t| u16_at(t, 0) > 0).and_then(read).unwrap_or_default()
 }
 
 /// Opposite of `time_at`; also accepts "2026-12-28T10:15". Empty = not set.
@@ -247,12 +259,10 @@ fn time_bytes(s: &str) -> Option<[u8; 7]> {
     if s.trim().is_empty() {
         return Some([0; 7]);
     }
-    let n: Vec<u16> = s.trim().split(['-', ' ', 'T', ':']).map(|x| x.parse().ok()).collect::<Option<_>>()?;
-    if !(5..=6).contains(&n.len()) || !(2000..=2099).contains(&n[0]) || !(1..=12).contains(&n[1]) || !(1..=31).contains(&n[2]) || n[3] > 23 || n[4] > 59 {
-        return None;
-    }
-    let y = n[0].to_le_bytes();
-    Some([y[0], y[1], n[1] as u8, n[2] as u8, n[3] as u8, n[4] as u8, n.get(5).copied().unwrap_or(0).min(59) as u8])
+    let local: DateTime = s.trim().parse().ok().filter(|d: &DateTime| (2000..=2099).contains(&d.year()))?;
+    let t = local.to_zoned(zone()).ok()?.with_time_zone(TimeZone::UTC);
+    let y = (t.year() as u16).to_le_bytes();
+    Some([y[0], y[1], t.month() as u8, t.day() as u8, t.hour() as u8, t.minute() as u8, t.second() as u8])
 }
 
 // ------------------------------------------------------------------ data

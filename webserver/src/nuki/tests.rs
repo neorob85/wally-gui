@@ -25,6 +25,20 @@ fn reference_values() {
     assert_eq!(shared_key(secret, public), hex("168baf85de4313ede688b2aabf410e2fc00a0f2307ff221907434ccc24484a17"));
 }
 
+/// The lock works in UTC, the page in local time, summer time included.
+#[test]
+fn dates() {
+    for (local, utc) in [("2026-12-28 00:30:00", [0xea, 0x07, 12, 27, 23, 30, 0]), ("2026-07-01 08:00:00", [0xea, 0x07, 7, 1, 6, 0, 0])] {
+        assert_eq!(time_bytes(local), Some(utc));
+        assert_eq!(time_at(&utc, 0), local);
+    }
+    assert_eq!(time_bytes("2026-07-01T08:00"), Some([0xea, 0x07, 7, 1, 6, 0, 0]));
+    assert_eq!((time_bytes(""), time_at(&[0; 7], 0).as_str()), (Some([0; 7]), ""));
+    for bad in ["2026-13-01 08:00", "2026-02-30 08:00", "tomorrow"] {
+        assert_eq!(time_bytes(bad), None, "{bad}");
+    }
+}
+
 struct Fake {
     ultra: bool,
     pin: u32,
@@ -246,7 +260,7 @@ async fn pairing_and_first_read() {
         assert_eq!(s.config.as_ref().map(|c| c.name()).as_deref(), Some("Porta"));
         assert_eq!(s.voltage, Some(5.5));
         assert_eq!(s.codes.as_ref().unwrap()[0].name, "Nonna");
-        assert_eq!((s.log[0].name.as_str(), s.log[0].source, s.log[0].code_id, s.log[0].time.as_str()), ("Nonna", "code", Some(1), "2026-12-28 10:15:00"));
+        assert_eq!((s.log[0].name.as_str(), s.log[0].source, s.log[0].code_id, s.log[0].time.as_str()), ("Nonna", "code", Some(1), "2026-12-28 11:15:00"));
     }
 }
 

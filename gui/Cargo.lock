@@ -4996,7 +4996,7 @@ dependencies = [
 
 [[package]]
 name = "wally-gui"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "futures-util",
  "http-auth",

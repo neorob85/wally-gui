@@ -40,6 +40,7 @@ const ABBREVIATIONS: &[(&str, &str)] = &[
     ("pl_prs", "payload_press"),
     ("pl_lock", "payload_lock"),
     ("pl_unlk", "payload_unlock"),
+    ("pl_open", "payload_open"),
     ("stat_off", "state_off"),
     ("stat_on", "state_on"),
     ("stat_t", "state_topic"),
@@ -172,6 +173,7 @@ pub fn parse(topic: &str, payload: &str) -> Option<Entity> {
         "lock" => {
             bind.payload_lock = text("payload_lock", "LOCK");
             bind.payload_unlock = text("payload_unlock", "UNLOCK");
+            bind.payload_open = text("payload_open", "");
             bind.state_locked = text("state_locked", "LOCKED");
             bind.state_unlocked = text("state_unlocked", "UNLOCKED");
         }
@@ -250,6 +252,7 @@ mod tests {
         .unwrap();
         assert_eq!(e.device, "HK-Garage");
         assert_eq!(e.bind.payload_lock, "1");
+        assert_eq!(e.bind.payload_open, "");
         assert_eq!(e.bind.state_locked, "1");
     }
 

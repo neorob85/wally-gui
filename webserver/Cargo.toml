@@ -1,6 +1,6 @@
 [package]
 name = "wally-web"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2024"
 description = "Web panel to configure and update the Wally wall tablets (postmarketOS)"
 
@@ -30,6 +30,7 @@ crypto_secretbox = "0.1"
 salsa20 = "0.10"
 hmac = "0.13"
 getrandom = "0.3"
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }   # the lock keeps its dates in UTC
 
 [profile.release]
 opt-level = "s"

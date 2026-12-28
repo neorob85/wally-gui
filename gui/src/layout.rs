@@ -159,6 +159,9 @@ pub struct Bind {
     pub payload_lock: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub payload_unlock: String,
+    /// also pulls the latch; if present it is what «Open» sends
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub payload_open: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub state_locked: String,
     #[serde(skip_serializing_if = "String::is_empty")]

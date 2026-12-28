@@ -152,7 +152,7 @@ impl Cmd {
     /// For the log: without codes and PINs.
     fn name(&self) -> String {
         match self {
-            Cmd::Door(a) => format!("door command {a}"),
+            Cmd::Door(a) => format!("door command {a} ({})", DOOR.iter().find(|d| d.1 == *a).map_or("", |d| d.0)),
             Cmd::Setting(k, v) => format!("setting {k} = {v}"),
             Cmd::Keypad(k, v) => format!("keypad {k} = {v}"),
             Cmd::CodeAdd(_) => "new code".into(),
@@ -726,15 +726,16 @@ pub async fn command(Json(b): Json<Value>) -> ApiResult {
         "unpair" => Cmd::Unpair,
         _ => return Err(missing()),
     };
+    if matches!(cmd, Cmd::Door(_)) {
+        println!("nuki: from the page: {}", cmd.name());
+    }
     send(cmd).await
 }
 
+/// Commands for the door, with the numbers of the Nuki API. «unlock» only turns the key; «unlatch»
+/// also pulls the latch, and is the one that opens a door without a handle outside.
+const DOOR: &[(&str, u8)] = &[("unlock", 1), ("lock", 2), ("unlatch", 3), ("lockngo", 4)];
+
 fn door_action(name: &str) -> Option<u8> {
-    Some(match name {
-        "unlock" => 1,
-        "lock" => 2,
-        "unlatch" => 3,
-        "lockngo" => 4,
-        _ => return None,
-    })
+    DOOR.iter().find(|d| d.0 == name).map(|d| d.1)
 }

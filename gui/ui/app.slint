@@ -37,6 +37,8 @@ export struct Tile {
     fan: string,
     fans: [string],
     fan-labels: [string],
+    lock-actions: [string], // lock: buttons shown (open | unlock | lock)
+    lock-labels: [string],
     cam: int,              // camera: position in Cams.list
     live: bool,            // camera: live video (otherwise pictures at intervals)
 }
@@ -343,8 +345,11 @@ component SensorTile inherits Rectangle {
 component LockTile inherits Rectangle {
     in property <Tile> d;
     property <length> pad: 16px * Theme.s;
-    property <length> btn: min(max(root.height * 0.34, 40px * Theme.s), 72px * Theme.s);
-    property <length> isize: min(root.height - btn - 3 * pad, 80px * Theme.s);
+    property <int> n: d.lock-actions.length;
+    property <length> gap: pad * 0.6;
+    property <length> bw: (root.width - 2 * pad - max(n - 1, 0) * gap) / max(n, 1);
+    property <length> btn: n == 0 ? 0px : min(max(root.height * 0.34, 40px * Theme.s), 72px * Theme.s);
+    property <length> isize: min(root.height - btn - (n == 0 ? 2 : 3) * pad, 80px * Theme.s);
     opacity: d.available ? 1 : 0.5;
     Frame { source: Theme.tile; }
     if !d.bare: Icon { size: isize; x: pad * 1.4; y: pad; source: d.icon; colorize: d.on ? Theme.accent-text : Theme.amber; }
@@ -358,15 +363,10 @@ component LockTile inherits Rectangle {
         y: pad + isize / 2 + 2px * Theme.s; height: 26px * Theme.s;
         text: d.state; font-size: 20px * Theme.s; horizontal-alignment: left; color: d.on ? Theme.accent-text : Theme.amber;
     }
-    HudButton {
-        x: pad; y: root.height - btn - pad; width: (root.width - 2.6 * pad) / 2; height: btn;
-        text: "Open"; enabled: d.available;
-        clicked => { Act.request("unlock", d.uid, "", "Open " + d.title + "?", d.confirm); }
-    }
-    HudButton {
-        x: root.width - self.width - pad; y: root.height - btn - pad; width: (root.width - 2.6 * pad) / 2; height: btn;
-        text: "Close"; enabled: d.available;
-        clicked => { Act.request("lock", d.uid, "", "Close " + d.title + "?", d.confirm); }
+    for a[i] in d.lock-actions: HudButton {
+        x: pad + i * (bw + gap); y: root.height - btn - pad; width: bw; height: btn;
+        text: d.lock-labels[i]; font: min(22px * Theme.s, bw * 0.2); enabled: d.available;
+        clicked => { Act.request(a, d.uid, "", d.lock-labels[i] + " " + d.title + "?", d.confirm); }
     }
 }
 

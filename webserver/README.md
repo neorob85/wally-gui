@@ -81,8 +81,9 @@ serratura e il keypad. Senza una serratura associata non fa nulla e non usa il B
 - **Porta**: un comando già inviato non viene mai ripetuto; se la serratura non si raggiunge entro
   20 secondi il comando è annullato; i comandi MQTT *retained* sono ignorati.
 - **Sblocca e Apri**: *Sblocca* gira solo la chiave; *Apri porta* tira anche lo scrocco, e serve se
-  fuori non c'è la maniglia. Il widget della serratura sul tablet usa lo scrocco se il dispositivo lo
-  dichiara (`payload_open`); in Home Assistant è il comando *Apri* dell'entità.
+  fuori non c'è la maniglia. Il widget della serratura sul tablet ha i pulsanti Apri, Sblocca e Blocca: dal
+  composer si scelgono quelli da mostrare e il loro testo (*Apri* solo se il dispositivo dichiara
+  `payload_open`); in Home Assistant è il comando *Apri* dell'entità.
 - **Orari**: la serratura li tiene in UTC; pagina e MQTT usano il fuso orario del tablet.
 - **Keypad**: codici (aggiunta, modifica, giorni e orari, eliminazione), nomi ed eliminazione delle
   impronte, impostazioni. Chiavi NFC e nuove impronte si aggiungono solo con l'app Nuki. Le cifre dei

@@ -52,6 +52,11 @@ const ABBREVIATIONS: &[(&str, &str)] = &[
     ("unit_of_meas", "unit_of_measurement"),
 ];
 
+/// To be raised when `parse` learns new fields: the list of devices saved before lacks them, and the
+/// composer asks to search again.
+#[allow(dead_code)] // used only by the web panel
+pub const FORMAT: u32 = 2;
+
 const DEVICE_ABBREVIATIONS: &[(&str, &str)] = &[
     ("ids", "identifiers"),
     ("mf", "manufacturer"),

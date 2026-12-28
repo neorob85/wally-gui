@@ -50,7 +50,7 @@ pub async fn layout_get() -> ApiResult {
     let text = layout_text()?;
     let layout: Value = if text.is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::Null) };
     let devices: Value = std::fs::read_to_string(paths::devices()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
-    Ok(Json(json!({ "layout": layout, "revision": revision(&text), "devices": devices })))
+    Ok(Json(json!({ "layout": layout, "revision": revision(&text), "devices": devices, "devices_old": !devices.is_null() && devices["format"] != crate::discovery::FORMAT })))
 }
 
 #[derive(Deserialize)]
@@ -178,7 +178,7 @@ pub async fn discover() -> ApiResult {
         .collect();
     let ignored: BTreeMap<String, usize> = ignored.into_iter().map(|(k, v)| (k, v.len())).collect();
     let time = util::run("date", &["+%d/%m/%Y %H:%M"]).await.unwrap_or_default().trim().to_string();
-    let doc = json!({ "time": time, "entities": entities, "ignored": ignored });
+    let doc = json!({ "format": crate::discovery::FORMAT, "time": time, "entities": entities, "ignored": ignored });
     let path = paths::devices();
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;

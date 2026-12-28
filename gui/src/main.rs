@@ -231,6 +231,8 @@ fn base_tile(w: &Widget, l: &Layout, size: (f32, f32), icons: &hud::Icons) -> Op
         mode_icons: ModelRc::new(VecModel::from(b.modes.iter().map(|m| icons.get(layout::mode_icon(m))).collect::<Vec<_>>())),
         fans: strings(b.fan_modes.iter().map(|m| m.as_str())),
         fan_labels: strings(b.fan_modes.iter().map(|m| layout::mode_label(m))),
+        lock_actions: strings(w.lock_buttons().iter().map(|x| x.0)),
+        lock_labels: strings(w.lock_buttons().iter().map(|x| x.1)),
         live: b.refresh.is_none(),
         ..Default::default()
     })
@@ -752,8 +754,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "switch" if arg == "on" => send(&b.command_topic, or(&b.payload_on, "ON")),
                 "switch" => send(&b.command_topic, or(&b.payload_off, "OFF")),
                 "lock" => send(&b.command_topic, or(&b.payload_lock, "LOCK")),
-                // a lock that can also pull the latch: turning only the key would not open the door
-                "unlock" => send(&b.command_topic, or(&b.payload_open, or(&b.payload_unlock, "UNLOCK"))),
+                "unlock" => send(&b.command_topic, or(&b.payload_unlock, "UNLOCK")),
+                // turns the key and pulls the latch; never replaced by another command
+                "open" if !b.payload_open.is_empty() => send(&b.command_topic, &b.payload_open),
                 "mode" => send(&b.mode_command_topic, &arg),
                 "fan" => send(&b.fan_command_topic, &arg),
                 "step" => {

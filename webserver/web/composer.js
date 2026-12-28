@@ -28,6 +28,11 @@ const MODE_ICON = { off: "power", cool: "snow", heat: "sun", dry: "drop", fan_on
 // MQTT fields to show for each type: [key, label, type, hint]
 const TOPIC = "topic", TEXT = "text", NUM = "num", LIST = "list";
 const F_AVAIL = [["availability_topic", t("Availability topic"), TOPIC, t("optional")], ["payload_not_available", t("«Not available» value"), TEXT, "offline"]];
+/** Buttons of a lock, with the text in the language of the panel. */
+const LOCK_BUTTONS = [["open", t("lock|Open")], ["unlock", t("lock|Unlock")], ["lock", t("lock|Lock")]];
+const LOCK_DEFAULT = { open: "Open", unlock: "Unlock", lock: "Lock" };
+/** Those shown: like `lock_buttons` in layout.rs. */
+const lockButtons = (w) => Object.keys(LOCK_DEFAULT).filter((k) => !(w.hide || []).includes(k) && (k !== "open" || (w.bind || {}).payload_open)).map((k) => ((w.labels || {})[k] || "").trim() || LOCK_DEFAULT[k]);
 const FIELDS = {
   panel: [], camera: [],
   button: [["command_topic", t("Command topic"), TOPIC], ["payload_press", t("Value to send"), TEXT, "PRESS"], ...F_AVAIL],
@@ -37,7 +42,7 @@ const FIELDS = {
     ["min", t("Gauge minimum"), NUM, t("no gauge")], ["max", t("Gauge maximum"), NUM, t("no gauge")], ...F_AVAIL],
   lock: [["state_topic", t("State topic"), TOPIC], ["json_key", t("JSON field of the state"), TEXT, t("empty if not JSON")], ["command_topic", t("Command topic"), TOPIC],
     ["payload_lock", t("Command to lock"), TEXT, "LOCK"], ["payload_unlock", t("Command to unlock"), TEXT, "UNLOCK"],
-    ["payload_open", t("Command to open the door (latch)"), TEXT, t("empty = «Open» only unlocks")],
+    ["payload_open", t("Command to open the door (latch)"), TEXT, t("empty = no «Open» button")],
     ["state_locked", t("«Locked» state"), TEXT, "LOCKED"], ["state_unlocked", t("«Unlocked» state"), TEXT, "UNLOCKED"], ...F_AVAIL],
   climate: [["current_topic", t("Room temperature"), TOPIC], ["target_state_topic", t("Set temperature (state)"), TOPIC], ["target_command_topic", t("Set temperature (command)"), TOPIC],
     ["min", t("f|Minimum"), NUM, "7"], ["max", t("f|Maximum"), NUM, "35"], ["step", t("Step"), NUM, "0.5".replace(".", DEC)],
@@ -176,13 +181,13 @@ function drawTile(box, w, W, H, C, s) {
     if (w.age) p.text("12 s ago", x, ny + ts * 1.3 - s, W - x - 10 * s, 17 * s, 14 * s, { color: C.muted, align });
     p.text(title, x, ny, W - x - 10 * s, ts * 1.3, ts, { color: C.muted, align });
   } else if (w.type === "lock") {
-    const pad = 16 * s, bt = clamp(H * .34, 40 * s, 72 * s), i = Math.min(H - bt - 3 * pad, 80 * s), bw = (W - 2.6 * pad) / 2;
+    const pad = 16 * s, bt = clamp(H * .34, 40 * s, 72 * s), btns = lockButtons(w), n = btns.length, i = Math.min(H - (n ? bt + 3 * pad : 2 * pad), 80 * s), gap = pad * .6, bw = (W - 2 * pad - Math.max(n - 1, 0) * gap) / Math.max(n, 1);
     p.frame(0, 0, W, H, "tile");
     const lx = w.no_icon ? pad * 1.4 : pad * 2 + i;
     if (!w.no_icon) p.icon(ic, pad * 1.4, pad, i, C.accentText);
     p.text(title, lx, pad + i / 2 - 28 * s, W - lx - pad, 30 * s, 24 * s, { bold: true, align: "left" });
     p.text(w.age ? "locked for 12 s" : "locked", lx, pad + i / 2 + 2 * s, W - lx - pad, 26 * s, 20 * s, { color: C.accentText, align: "left" });
-    [["Open", pad], ["Close", W - bw - pad]].forEach(([t, x]) => { p.frame(x, H - bt - pad, bw, bt, "btn"); p.text(t, x, H - bt - pad, bw, bt, 22 * s, { bold: true }); });
+    btns.forEach((t, k) => { const x = pad + k * (bw + gap); p.frame(x, H - bt - pad, bw, bt, "btn"); p.text(t, x, H - bt - pad, bw, bt, Math.min(22 * s, bw * .2), { bold: true }); });
   } else if (w.type === "camera") {
     const pad = 10 * s, iw = W - 2 * pad, ih = H - 2 * pad, bar = Math.min(40 * s, H * .24), z = Math.min(iw, ih) * .3, live = b.refresh == null, img = CAM_SHOTS[b.camera];
     p.frame(0, 0, W, H, "tile");
@@ -327,6 +332,7 @@ async function pageComposer(root) {
     if (!w.title || w.title === WIDGETS[w.type].name) w.title = titleOf(e);
     if (!w.icon) w.icon = guessIcon(e);
     if (needsConfirm(e)) w.confirm = true;
+    if (w.type === "lock" && !w.labels && LANG !== "en") w.labels = Object.fromEntries(LOCK_BUTTONS);
   }
   function make(type, e) {
     const w = { id: newId(), type, title: e ? "" : WIDGETS[type].name, icon: "", confirm: false, bind: {} };
@@ -467,6 +473,7 @@ async function pageComposer(root) {
       h("h3", t("Devices")),
       h("button.btn.sm", { onclick: (e) => scan(e.currentTarget) }, icon("search"), t("Search devices")),
       h("div.hint", devices.time ? t("Last search: {when} · {n} entities", { when: devices.time, n: devices.entities.length }) : t("No search done yet")),
+      ...(saved.devices_old ? [h("div.alert.warn", icon("alert"), t("This list was made by an earlier version: search again before adding devices, or some commands will be missing."))] : []),
       search, devList);
     renderDevices();
     fillTopics();
@@ -484,7 +491,7 @@ async function pageComposer(root) {
   }
   async function scan(btn) {
     const r = await busy(btn, () => POST("/gui/discover"));
-    devices = r;
+    devices = r; saved.devices_old = false;
     renderPalette(); renderProps();
     const ign = Object.entries(r.ignored).map(([k, n]) => `${n} ${k}`).join(", ");
     toast(t("Found {n} entities", { n: r.entities.length }) + (ign ? t(". Types not handled yet: {list}", { list: ign }) : ""));
@@ -815,6 +822,19 @@ async function pageComposer(root) {
       if (b.action === "page") parts.push(field(t("Tab to open"), select([["", "—"], ...L().pages.map((p) => [p.name, p.name])], b.page || "", { onchange: (e) => setBind("page", e.target.value) })));
     }
     if (["button", "switch", "lock"].includes(w.type)) parts.push(b.action === "reboot" || b.action === "poweroff" ? h("div.hint", t("Always asks for confirmation.")) : toggle(w.confirm, t("Ask for confirmation"), (v) => change(() => w.confirm = v)));
+    if (w.type === "lock") {
+      parts.push(h("h3", t("Buttons")), ...LOCK_BUTTONS.map(([k, name]) => {
+        const no = k === "open" && !b.payload_open, hidden = (w.hide || []).includes(k);
+        return h("div.field", toggle(!hidden && !no, name, (v) => {
+          change(() => { w.hide = (w.hide || []).filter((x) => x !== k).concat(v ? [] : [k]); if (!w.hide.length) delete w.hide; });
+          renderScreen(); renderProps();
+        }), hidden || no ? null : input({ value: (w.labels || {})[k] || "", placeholder: LOCK_DEFAULT[k], maxlength: 20, title: t("Text of the button"), oninput: (e) => {
+          change(() => { w.labels = Object.assign({}, w.labels, { [k]: e.target.value }); if (!e.target.value) delete w.labels[k]; if (!Object.keys(w.labels).length) delete w.labels; }, w.id + k);
+          renderScreen();
+        } }));
+      }));
+      if (!b.payload_open) parts.push(h("div.hint", t("«Open» also pulls the latch: it needs a lock that has this command. If yours has it, press «Search devices» and choose it again.")));
+    }
     if (w.type === "switch") {
       parts.push(field(t("Look"), segmented([["toggle", t("With toggle")], ["plain", t("Background only")]], w.plain ? "plain" : "toggle", (v) => { change(() => setFlag(w, "plain", v === "plain")); renderScreen(); renderProps(); }),
         t("«Background only»: when on, the tile becomes lighter. It can always be tapped anywhere.")), sameForAll("plain", t("Apply to all the switches")));

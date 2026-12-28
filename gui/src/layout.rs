@@ -9,7 +9,7 @@
 #![allow(dead_code)] // each program uses only part of the functions
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const VERSION: u32 = 1;
 
@@ -96,6 +96,12 @@ pub struct Widget {
     /// without an icon
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_icon: bool,
+    /// locks only: buttons not shown («open», «unlock», «lock»)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hide: Vec<String>,
+    /// locks only: texts of the buttons, if different from the usual ones
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
     /// position with a landscape / portrait screen (missing = not shown)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub land: Option<Rect>,
@@ -159,7 +165,7 @@ pub struct Bind {
     pub payload_lock: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub payload_unlock: String,
-    /// also pulls the latch; if present it is what «Open» sends
+    /// turns the key and pulls the latch too: only the locks that have it show «Open»
     #[serde(skip_serializing_if = "String::is_empty")]
     pub payload_open: String,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -210,6 +216,17 @@ pub struct Bind {
     /// in full screen: seconds the screen stays on without touches
     #[serde(skip_serializing_if = "Option::is_none")]
     pub awake: Option<u32>,
+}
+
+impl Widget {
+    /// Buttons of a lock, in order: action and text.
+    pub fn lock_buttons(&self) -> Vec<(&str, &str)> {
+        [("open", "Open"), ("unlock", "Unlock"), ("lock", "Lock")]
+            .into_iter()
+            .filter(|(k, _)| !self.hide.iter().any(|h| h == k) && (*k != "open" || !self.bind.payload_open.is_empty()))
+            .map(|(k, text)| (k, self.labels.get(k).map(|l| l.trim()).filter(|l| !l.is_empty()).unwrap_or(text)))
+            .collect()
+    }
 }
 
 /// Default values of the cameras (the same shown by the composer).
@@ -385,5 +402,16 @@ mod tests {
         assert_eq!(parse_color("#00e5ff"), Some((0, 229, 255)));
         assert_eq!(parse_color("#00e5f"), None);
         assert_eq!(parse_color("cyan"), None);
+    }
+
+    #[test]
+    fn lock_buttons() {
+        let w = |t: &str| serde_json::from_str::<Widget>(t).unwrap();
+        // a lock that does not declare the latch cannot show «Open»
+        assert_eq!(w(r#"{"id":"a","type":"lock"}"#).lock_buttons(), [("unlock", "Unlock"), ("lock", "Lock")]);
+        let all = w(r#"{"id":"a","type":"lock","labels":{"open":"Apri","lock":" "},"bind":{"payload_open":"unlatch"}}"#);
+        assert_eq!(all.lock_buttons(), [("open", "Apri"), ("unlock", "Unlock"), ("lock", "Lock")]);
+        let some = w(r#"{"id":"a","type":"lock","hide":["unlock"],"bind":{"payload_open":"unlatch"}}"#);
+        assert_eq!(some.lock_buttons(), [("open", "Open"), ("lock", "Lock")]);
     }
 }

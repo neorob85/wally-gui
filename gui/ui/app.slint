@@ -69,6 +69,8 @@ export global Theme {
     in property <color> accent: #00e5ff;   // lines and fills
     in property <color> accent-text: #00e5ff;
     in property <color> amber: #ffb020;
+    in property <color> green: #2bf53c;
+    in property <color> red: #ff4d4d;
     in property <color> track: #33454e;    // switch off
     in property <image> panel;
     in property <image> tile;
@@ -122,6 +124,34 @@ component Icon inherits Image {
     height: size;
     image-fit: contain;
     colorize: Theme.text;
+}
+
+// Icon of the top bar, centred in its height
+component BarIcon inherits Rectangle {
+    in property <image> source;
+    in property <color> colorize;
+    width: 30px * Theme.s;
+    Icon { y: (parent.height - self.height) / 2; size: parent.width; source: root.source; colorize: root.colorize; }
+}
+
+// Battery with the percentage inside: green at 100%, amber while charging, red otherwise
+component Battery inherits Rectangle {
+    in property <int> level;
+    in property <bool> charging;
+    property <length> u: 1px * Theme.s;
+    property <color> tint: level >= 100 ? Theme.green : charging ? Theme.amber : Theme.red;
+    width: 62 * u;
+    body := Rectangle {
+        x: 0px; y: (parent.height - self.height) / 2; width: 56 * u; height: 30 * u;
+        border-width: 2 * u; border-color: tint; border-radius: 6 * u;
+        Rectangle {
+            x: 4 * u; y: 4 * u; height: parent.height - 8 * u; border-radius: 3 * u;
+            width: (parent.width - 8 * u) * clamp(root.level, 0, 100) / 100;
+            background: tint; opacity: 0.4;
+        }
+        Label { width: 100%; height: 100%; text: root.level + "%"; font-size: 17 * u; font-weight: 700; overflow: clip; }
+    }
+    Rectangle { x: body.width + 1 * u; y: (parent.height - self.height) / 2; width: 4 * u; height: 12 * u; border-radius: 1 * u; background: tint; }
 }
 
 // Small button with text and/or icon, inside the widgets
@@ -521,6 +551,10 @@ export component AppWindow inherits Window {
     in property <bool> connected;
     in property <int> battery: -1;        // percentage, -1 = unknown
     in property <bool> charging;
+    in property <int> wifi: -1;           // 1-4 = signal, 0 = not connected, -1 = no adapter
+    in property <image> wifi-icon;
+    in property <bool> bluetooth;         // at least one device connected
+    in property <image> bluetooth-icon;
     in property <[Tile]> tiles;
     in property <[Tab]> tabs;
     in property <int> current-tab;
@@ -544,17 +578,15 @@ export component AppWindow inherits Window {
         Rectangle { x: 80 * u; y: 20 * u; width: 1px; height: 34 * u; background: Theme.muted; }
         title := Label { x: 96 * u; y: 0px; height: 72 * u; width: min(self.preferred-width, root.width * (narrow ? 0.2 : 0.3)); text: root.panel-title; font-size: 28 * u; font-weight: 700; horizontal-alignment: left; }
         if root.ip != "": Rectangle { x: title.x + title.width + 14 * u; y: 20 * u; width: 1px; height: 34 * u; background: Theme.muted; }
-        if root.ip != "": Label { x: title.x + title.width + 28 * u; y: 0px; height: 72 * u; width: 170 * u; text: root.ip; font-size: 20 * u; color: Theme.muted; horizontal-alignment: left; }
+        if root.ip != "": Label { x: title.x + title.width + 28 * u; y: 0px; height: 72 * u; width: 170 * u; text: root.ip; font-size: (narrow ? 18 : 20) * u; color: Theme.muted; horizontal-alignment: left; }
         HorizontalLayout {
             x: parent.width - self.width - 26 * u; width: self.preferred-width; height: 72 * u;
-            spacing: 14 * u;
+            spacing: (narrow ? 10 : 14) * u;
             Text { text: root.clock; font-size: 34 * u; font-weight: 700; color: Theme.text; vertical-alignment: center; }
             if !narrow: Text { text: root.date; font-size: 20 * u; color: Theme.muted; vertical-alignment: center; }
-            if root.battery >= 0: Text {
-                text: root.battery + "%" + (root.charging ? " +" : "");
-                font-size: 20 * u; vertical-alignment: center;
-                color: root.battery < 20 && !root.charging ? Theme.amber : Theme.muted;
-            }
+            if root.bluetooth: BarIcon { source: root.bluetooth-icon; colorize: Theme.accent-text; }
+            if root.wifi >= 0: BarIcon { source: root.wifi-icon; colorize: root.wifi == 0 ? Theme.red : Theme.text; }
+            if root.battery >= 0: Battery { level: root.battery; charging: root.charging; }
             Rectangle {
                 width: 14 * u;
                 Rectangle { width: 14 * u; height: 14 * u; border-radius: 7 * u; background: root.connected ? #2bf53c : #ff4d4d; }

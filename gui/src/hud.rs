@@ -186,15 +186,29 @@ impl Icons {
     /// Icon by name; empty if the name does not exist.
     pub fn get(&self, name: &str) -> Image {
         let Some(d) = self.paths.get(name) else { return Image::default() };
-        self.cache
-            .borrow_mut()
-            .entry(name.to_string())
-            .or_insert_with(|| {
-                let svg = format!(
-                    r##"<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24"><path d="{d}" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"##
-                );
-                Image::load_from_svg_data(svg.as_bytes()).unwrap_or_default()
-            })
-            .clone()
+        self.cache.borrow_mut().entry(name.to_string()).or_insert_with(|| draw(&[(d, 1.0)], 1.6)).clone()
     }
+
+    /// Wi-Fi icon: the dot and the arcs reached by the signal (1–4) are full, the others faint.
+    /// 0 = not connected: all faint, with a line across.
+    pub fn wifi(&self, level: i32) -> Image {
+        let Some(d) = self.paths.get("wifi") else { return Image::default() };
+        // in the file the strokes go from the largest arc to the dot
+        let mut strokes: Vec<(String, f32)> =
+            d.split('M').skip(1).zip((1..=4).rev()).map(|(p, n)| (format!("M{p}"), if n <= level { 1.0 } else { 0.3 })).collect();
+        if level == 0 {
+            strokes.push(("M4 3l16 18".into(), 1.0));
+        }
+        let strokes: Vec<(&str, f32)> = strokes.iter().map(|(p, o)| (p.as_str(), *o)).collect();
+        draw(&strokes, 2.2)
+    }
+}
+
+/// White strokes (path, opacity) on a 24×24 grid.
+fn draw(strokes: &[(impl AsRef<str>, f32)], width: f32) -> Image {
+    let paths: String = strokes.iter().map(|(d, o)| format!(r#"<path d="{}" stroke-opacity="{o}"/>"#, d.as_ref())).collect();
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24"><g fill="none" stroke="#fff" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round">{paths}</g></svg>"##
+    );
+    Image::load_from_svg_data(svg.as_bytes()).unwrap_or_default()
 }

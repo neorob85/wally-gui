@@ -73,10 +73,10 @@ function themeColors(theme) {
   const rgb = (c, o = 1) => `rgba(${c.map((x) => Math.round(x)).join(",")},${o})`;
   const mul = (k) => a.map((x) => x * k);
   return theme.mode === "light" ? {
-    bg: "linear-gradient(180deg,#e0eff7,#f0f7fb 30%,#f0f7fb 70%,#e0eff7)", text: "#08233b", muted: "#547084", accent: rgb(a), accentText: rgb([a[0] * .5, a[1] * .55, a[2] * .6]), amber: "#b06200", track: "#b0c0cb",
+    bg: "linear-gradient(180deg,#e0eff7,#f0f7fb 30%,#f0f7fb 70%,#e0eff7)", text: "#08233b", muted: "#547084", accent: rgb(a), accentText: rgb([a[0] * .5, a[1] * .55, a[2] * .6]), amber: "#b06200", green: "#0e8728", track: "#b0c0cb",
     fill: ["rgba(255,255,255,.95)", "rgba(236,246,251,.9)"], on: [rgb(a, .38), rgb(a, .22)], btn: ["#fafdff", "#deebf3"], warm: ["rgba(255,176,32,.38)", "rgba(255,176,32,.22)"], glow: rgb(a, .25),
   } : {
-    bg: `linear-gradient(180deg,${rgb(mul(1 / 14))},#01080d 30%,#01080d 70%,${rgb(mul(1 / 14))})`, text: "#f4fbff", muted: "#9fb8c2", accent: rgb(a), accentText: rgb(a), amber: "#ffb020", track: "#33454e",
+    bg: `linear-gradient(180deg,${rgb(mul(1 / 14))},#01080d 30%,#01080d 70%,${rgb(mul(1 / 14))})`, text: "#f4fbff", muted: "#9fb8c2", accent: rgb(a), accentText: rgb(a), amber: "#ffb020", green: "#2bf53c", track: "#33454e",
     fill: [rgb(mul(.13), .75), "rgba(1,8,13,.8)"], on: [rgb(mul(.36), .92), rgb(mul(.22), .92)], btn: ["rgba(27,50,62,.95)", "rgba(14,28,37,.95)"], warm: ["rgba(92,63,12,.92)", "rgba(56,39,7,.92)"], glow: rgb(a, .45),
   };
 }
@@ -538,10 +538,22 @@ async function pageComposer(root) {
     elScreen.appendChild(title);
     const ipX = 106 * s + title.offsetWidth + 14 * s;
     p.rect(ipX, 30 * s, 1, 34 * s, C.muted);
-    p.text(ip, ipX + 14 * s, 10 * s, 170 * s, 72 * s, 20 * s, { color: C.muted, align: "left" });
-    p.text("18:42", W - 210 * s, 10 * s, 90 * s, 72 * s, 34 * s, { bold: true });
-    p.rect(W - 110 * s, 39 * s, 14 * s, 14 * s, "#2bf53c", 9);
-    p.text("Online", W - 92 * s, 10 * s, 64 * s, 72 * s, 20 * s);
+    p.text(ip, ipX + 14 * s, 10 * s, 170 * s, 72 * s, (W < 1000 * s ? 18 : 20) * s, { color: C.muted, align: "left" });
+    // from the right, with sample values: connection, battery, Wi-Fi, Bluetooth, clock
+    const gap = (W < 1000 * s ? 10 : 14) * s, onlineW = textWidth("Online", 20 * s) + 2;
+    let x = W - 36 * s - onlineW;
+    p.text("Online", x, 10 * s, onlineW, 72 * s, 20 * s);
+    p.rect(x -= gap + 14 * s, 39 * s, 14 * s, 14 * s, "#2bf53c", 9);
+    x -= gap + 62 * s;
+    p.rect(x, 31 * s, 56 * s, 30 * s, C.green, 6 * s);
+    p.rect(x + 2 * s, 33 * s, 52 * s, 26 * s, L().theme.mode === "light" ? "#f4f9fc" : "#020f16", 4 * s);
+    p.rect(x + 4 * s, 35 * s, 48 * s, 22 * s, C.green, 3 * s, .4);
+    p.rect(x + 57 * s, 40 * s, 4 * s, 12 * s, C.green, 1 * s);
+    p.text("100%", x, 31 * s, 56 * s, 30 * s, 17 * s, { bold: true });
+    p.icon("wifi", x -= gap + 30 * s, 31 * s, 30 * s, C.text);
+    p.icon("bluetooth", x -= gap + 30 * s, 31 * s, 30 * s, C.accentText);
+    const clockW = textWidth("18:42", 34 * s, true) + 2;
+    p.text("18:42", x - gap - clockW, 10 * s, clockW, 72 * s, 34 * s, { bold: true });
     // grid
     const gridEl = h("div.cmp-grid", { style: { left: x0 + "px", top: y0 + "px", width: W - 2 * x0 + "px", height: H - 196 * s + "px", backgroundSize: `${cw}px ${ch}px`, color: C.muted } });
     gridEl.style.setProperty("--grid-line", 1 / scale + "px"); // always one pixel, even with the preview scaled down

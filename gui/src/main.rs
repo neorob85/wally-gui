@@ -27,6 +27,7 @@ mod mqtt;
 #[cfg(feature = "desktop")]
 mod offscreen;
 mod paths;
+mod radio;
 mod screen;
 
 use cameras::{Camera, Cameras};
@@ -339,6 +340,8 @@ fn apply_theme(ui: &AppWindow, st: &mut State, icons: &hud::Icons) {
         t.set_muted(rgb((159, 184, 194)));
         t.set_accent_text(rgb(a));
         t.set_amber(rgb(hud::AMBER));
+        t.set_green(rgb((43, 245, 60)));
+        t.set_red(rgb((255, 77, 77)));
         t.set_track(rgb((51, 69, 78)));
     } else {
         t.set_bg(rgb((240, 247, 251)));
@@ -348,6 +351,8 @@ fn apply_theme(ui: &AppWindow, st: &mut State, icons: &hud::Icons) {
         // on a light background coloured text must be darker to stay readable
         t.set_accent_text(rgb((a.0 / 2, (a.1 as u16 * 55 / 100) as u8, (a.2 as u16 * 60 / 100) as u8)));
         t.set_amber(rgb((176, 98, 0)));
+        t.set_green(rgb((14, 135, 40)));
+        t.set_red(rgb((200, 30, 30)));
         t.set_track(rgb((176, 192, 203)));
     }
     let f = hud::frames(st.dark, a, s);
@@ -645,6 +650,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let icons = Rc::new(hud::Icons::load());
+    let bar_icons = icons.clone();
     let state = Rc::new(RefCell::new(State {
         layout: None,
         layout_error: String::new(),
@@ -995,11 +1001,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    // --- clock and battery ---------------------------------------------------------------
+    // --- clock, battery and connections ---------------------------------------------------------------
     let weak = ui.as_weak();
     let broker = (cfg.mqtt.host.clone(), cfg.mqtt.port);
+    let radio = radio::watch(Duration::from_secs(5));
+    ui.set_bluetooth_icon(bar_icons.get("bluetooth"));
     let tick = move || {
         let Some(ui) = weak.upgrade() else { return };
+        let links = *radio.lock().unwrap();
+        if ui.get_wifi() != links.wifi {
+            ui.set_wifi_icon(bar_icons.wifi(links.wifi));
+            ui.set_wifi(links.wifi);
+        }
+        ui.set_bluetooth(links.bluetooth);
         let (clock, date) = local_now();
         ui.set_clock(clock.into());
         ui.set_date(date.into());

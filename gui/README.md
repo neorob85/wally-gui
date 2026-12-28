@@ -149,9 +149,18 @@ Il servizio `webserver/deploy/wally-gui.initd` viene installato da `setup.sh` co
 
 L'avviso `Could not open /dev/tty0` nel log è innocuo: la console viene già spenta dal servizio.
 
-## Batteria
+## Batteria, Wi‑Fi e Bluetooth
 
-Nella barra in alto: icona, percentuale e ⚡ in carica (letta da `/sys/class/power_supply/max170xx_battery` ogni 5 s). L'icona è rossa sotto il 20%.
+Nella barra in alto, aggiornati ogni 5 s:
+
+- **batteria** (da `/sys/class/power_supply`): icona con la percentuale all'interno, **verde** al 100%, **arancio** in
+  carica, **rossa** se non si sta caricando;
+- **Wi‑Fi**: quattro livelli (da −55, −65 e −75 dBm in su, come nel pannello web); rossa e barrata se non è collegato,
+  assente se il tablet non ha il Wi‑Fi;
+- **Bluetooth**: l'icona compare solo quando c'è almeno un dispositivo collegato.
+
+Wi‑Fi e Bluetooth si leggono dal kernel (`src/radio.rs`): il segnale con nl80211, le connessioni aperte da BlueZ da
+`/sys/class/bluetooth` (voci come `hci0:11`). Non servono altri pacchetti né permessi per l'utente `wally`.
 
 ## Dalla versione 0.2: firmware e pannello web
 

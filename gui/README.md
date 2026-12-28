@@ -161,6 +161,8 @@ Nella barra in alto, aggiornati ogni 5 s:
 
 Wi‑Fi e Bluetooth si leggono dal kernel (`src/radio.rs`): il segnale con nl80211, le connessioni aperte da BlueZ da
 `/sys/class/bluetooth` (voci come `hci0:11`). Non servono altri pacchetti né permessi per l'utente `wally`.
+Il segnale si chiede per il solo access point in uso: l'elenco delle stazioni con `brcmfmac` (SM-T310) può restare
+vuoto anche a Wi‑Fi collegato. Per controllare i valori letti su un tablet: `<binario di test> --ignored --nocapture real_values`.
 
 ## Dalla versione 0.2: firmware e pannello web
 

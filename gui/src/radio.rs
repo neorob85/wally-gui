@@ -45,15 +45,14 @@ fn bluetooth_connected(class: &Path) -> bool {
 fn wifi_level() -> i32 {
     // the adapters handled by nl80211 have the link «phy80211»
     let Ok(dir) = std::fs::read_dir("/sys/class/net") else { return -1 };
-    let adapters: Vec<u32> = dir
-        .flatten()
-        .filter(|e| e.path().join("phy80211").exists())
-        .filter_map(|e| std::fs::read_to_string(e.path().join("ifindex")).ok()?.trim().parse().ok())
-        .collect();
-    if adapters.is_empty() {
-        return -1;
+    let mut best = -1;
+    for path in dir.flatten().map(|e| e.path()).filter(|p| p.join("phy80211").exists()) {
+        let read = |f: &str| std::fs::read_to_string(path.join(f)).unwrap_or_default().trim().to_string();
+        let signal = read("ifindex").parse().ok().and_then(|i| nl80211::signal(i).ok().flatten());
+        // connected (carrier = 1) but signal unknown: weakest step, never «not connected»
+        best = best.max(signal.map_or((read("carrier") == "1") as i32, level));
     }
-    adapters.into_iter().filter_map(|i| nl80211::signal(i).ok().flatten()).max().map_or(0, level)
+    best
 }
 
 /// Same steps as the web panel (`rssiBars` in app.js).
@@ -81,27 +80,36 @@ mod nl80211 {
     const CTRL_FAMILY_ID: u16 = 1;
     const CTRL_FAMILY_NAME: u16 = 2;
     const GET_STATION: u8 = 17;
+    const GET_SCAN: u8 = 32;
     const ATTR_IFINDEX: u16 = 3;
+    const ATTR_MAC: u16 = 6;
     const ATTR_STA_INFO: u16 = 21;
+    const ATTR_BSS: u16 = 47;
+    const BSS_BSSID: u16 = 1;
+    const BSS_SIGNAL_MBM: u16 = 7;
+    const BSS_STATUS: u16 = 9;
+    const BSS_ASSOCIATED: u32 = 1;
     const STA_SIGNAL: u16 = 7;
 
     fn align(n: usize) -> usize {
         (n + 3) & !3
     }
 
-    /// Request with a single attribute.
-    pub fn request(family: u16, flags: u16, command: u8, attr: u16, value: &[u8]) -> Vec<u8> {
-        let len = HEADERS + align(4 + value.len());
+    /// Request with its attributes (number, value).
+    pub fn request(family: u16, flags: u16, command: u8, attrs: &[(u16, &[u8])]) -> Vec<u8> {
+        let len = HEADERS + attrs.iter().map(|(_, v)| align(4 + v.len())).sum::<usize>();
         let mut m = Vec::with_capacity(len);
         m.extend((len as u32).to_ne_bytes());
         m.extend(family.to_ne_bytes());
         m.extend((REQUEST | flags).to_ne_bytes());
         m.extend([0; 8]); // sequence and port: one request at a time, not needed
         m.extend([command, 1, 0, 0]);
-        m.extend((4 + value.len() as u16).to_ne_bytes());
-        m.extend(attr.to_ne_bytes());
-        m.extend(value);
-        m.resize(len, 0);
+        for (attr, value) in attrs {
+            m.extend((4 + value.len() as u16).to_ne_bytes());
+            m.extend(attr.to_ne_bytes());
+            m.extend(*value);
+            m.resize(align(m.len()), 0);
+        }
         m
     }
 
@@ -117,6 +125,10 @@ mod nl80211 {
             data = data.get(align(len)..).unwrap_or_default();
         }
         None
+    }
+
+    fn number(data: &[u8], wanted: u16) -> Option<u32> {
+        Some(u32::from_ne_bytes(find(data, wanted)?.try_into().ok()?))
     }
 
     /// Sends a request and passes the attributes of every answer to `each`.
@@ -146,7 +158,7 @@ mod nl80211 {
         }
     }
 
-    /// Signal in dBm of the access point; `None` = not connected.
+    /// Signal in dBm of the access point; `None` = not connected, or not known.
     pub fn signal(ifindex: u32) -> Result<Option<i8>> {
         let mut socket = unsafe {
             let fd = libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, libc::NETLINK_GENERIC);
@@ -161,16 +173,28 @@ mod nl80211 {
             std::fs::File::from_raw_fd(fd)
         };
         let mut family = None;
-        ask(&mut socket, &request(GENL_CTRL, 0, CTRL_GET_FAMILY, CTRL_FAMILY_NAME, b"nl80211\0"), false, |a| {
+        ask(&mut socket, &request(GENL_CTRL, 0, CTRL_GET_FAMILY, &[(CTRL_FAMILY_NAME, b"nl80211\0")]), false, |a| {
             family = find(a, CTRL_FAMILY_ID).and_then(|v| Some(u16::from_ne_bytes(v.try_into().ok()?)));
         })?;
         let family = family.ok_or(ErrorKind::NotFound)?;
-        let mut signal = None;
-        ask(&mut socket, &request(family, DUMP, GET_STATION, ATTR_IFINDEX, &ifindex.to_ne_bytes()), true, |a| {
-            let dbm = find(a, ATTR_STA_INFO).and_then(|s| find(s, STA_SIGNAL)).and_then(|v| v.first()).map(|v| *v as i8);
-            // connected, but the driver does not say how strong the signal is: weakest step
-            signal = signal.max(dbm.or(Some(i8::MIN)));
+        let index = ifindex.to_ne_bytes();
+        // The access point in use is the «associated» one in the last scan results. The list of the
+        // stations would be shorter, but some drivers (brcmfmac) leave it empty when they are clients.
+        let mut access_point = None;
+        ask(&mut socket, &request(family, DUMP, GET_SCAN, &[(ATTR_IFINDEX, &index)]), true, |a| {
+            let Some(bss) = find(a, ATTR_BSS) else { return };
+            if number(bss, BSS_STATUS) == Some(BSS_ASSOCIATED) {
+                let scanned = number(bss, BSS_SIGNAL_MBM).map(|v| (v as i32 / 100).clamp(-128, 0) as i8);
+                access_point = find(bss, BSS_BSSID).map(|mac| (mac.to_vec(), scanned));
+            }
         })?;
+        let Some((mac, scanned)) = access_point else { return Ok(None) };
+        // current signal; if the driver does not give it, the one of the scan
+        let mut signal = None;
+        let _ = ask(&mut socket, &request(family, 0, GET_STATION, &[(ATTR_IFINDEX, &index), (ATTR_MAC, &mac)]), false, |a| {
+            signal = find(a, ATTR_STA_INFO).and_then(|s| find(s, STA_SIGNAL)).and_then(|v| v.first()).map(|v| *v as i8);
+        });
+        let signal = signal.or(scanned);
         Ok(signal)
     }
 }
@@ -186,11 +210,22 @@ mod tests {
 
     #[test]
     fn attributes() {
-        let m = nl80211::request(0x10, 0, 3, 2, b"nl80211\0");
+        let m = nl80211::request(0x10, 0, 3, &[(2, b"nl80211\0")]);
         assert_eq!(m.len(), 32);
         assert_eq!(nl80211::find(&m[20..], 2), Some(&b"nl80211\0"[..]));
         assert_eq!(nl80211::find(&m[20..], 1), None);
         assert_eq!(nl80211::find(&[1, 0, 0, 0], 2), None); // wrong length: no endless loop
+    }
+
+    /// Real values of the device it runs on: `<test program> --ignored --nocapture real_values`
+    #[test]
+    #[ignore]
+    fn real_values() {
+        for e in std::fs::read_dir("/sys/class/net").unwrap().flatten().filter(|e| e.path().join("phy80211").exists()) {
+            let index = std::fs::read_to_string(e.path().join("ifindex")).unwrap().trim().parse().unwrap();
+            println!("{:?}: {:?}", e.file_name(), nl80211::signal(index));
+        }
+        println!("{:?}", read());
     }
 
     #[test]

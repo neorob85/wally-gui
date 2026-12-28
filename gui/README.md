@@ -17,7 +17,7 @@ Interfaccia in inglese. App Rust + [Slint](https://slint.dev) 1.19 che disegna *
 | `src/hud.rs` | cornici luminose e indicatori, generati all'avvio nel colore scelto; icone |
 | `src/mqtt.rs` | client MQTT (rumqttc) in un thread separato |
 | `src/paths.rs` | **tutti i percorsi** dei file dell'app e del pannello web (vedi `../LEGGIMI.md`) |
-| `src/config.rs` | lettura di `/var/lib/wally/config/gui.toml` |
+| `src/config.rs` | lettura di `/var/lib/wally/config/gui.toml` (se manca: valori predefiniti, senza MQTT) |
 | `src/cameras.rs` | formato di `cameras.json` (**usato anche dal pannello web**) |
 | `src/camera.rs` | telecamere: RTSP, immagine singola HTTP, nuovi tentativi, prova dal pannello |
 | `src/mfc.rs` | decodifica H.264 con il chip video, V4L2: decoder *stateful* (`s5p-mfc` del SM-T310) o *stateless* (Hantro dei Rockchip, Miia MT-101; request API), scelto da solo |

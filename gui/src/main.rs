@@ -646,7 +646,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // MQTT messages (separate thread) → channel → handled in the interface thread
     let (tx, rx) = mpsc::channel::<mqtt::Msg>();
-    println!("MQTT: {}:{} as «{}»", cfg.mqtt.host, cfg.mqtt.port, cfg.mqtt.client_id);
+    let configured = cfg.mqtt.configured();
+    if configured {
+        println!("MQTT: {} as «{}»", cfg.mqtt.broker(), cfg.mqtt.client_id);
+    } else {
+        println!("MQTT: not configured, waiting for the web panel");
+    }
     let client = mqtt::Mqtt::start(&cfg.mqtt, move |m| {
         let _ = tx.send(m);
     });
@@ -663,7 +668,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         page: 0,
         shown: vec![],
         size: (0.0, 0.0),
-        broker: format!("{}:{}", cfg.mqtt.host, cfg.mqtt.port),
+        broker: cfg.mqtt.broker(),
         renderer,
         accent: (0, 229, 255),
         dark: true,
@@ -791,6 +796,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut light_read, mut light_ok) = (Instant::now(), false);
     let mut theme_key = None;
     let mut state_changed = true;
+    let mut setup_ip: Option<String> = None; // address shown in the notice of a new tablet
     let weak = ui.as_weak();
     let timer = slint::Timer::default();
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(150), move || {
@@ -913,6 +919,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 st.rebuild = true;
             }
+            // new tablet: the notice follows the address (cable first, then Wi-Fi)
+            if !configured && st.layout.is_none() {
+                let ip = panel_ip();
+                if setup_ip != ip {
+                    (setup_ip, st.rebuild) = (ip, true);
+                }
+            }
             // the times shown move by themselves; only those whose text changes are redrawn
             if st.shown.iter().any(|(w, _)| w.age) {
                 st.dirty = true;
@@ -981,6 +994,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_panel_title(or(&title, "HOME").into());
             ui.set_message(match (&st.layout_error, empty) {
                 (e, true) if !e.is_empty() => format!("Invalid layout.\n{e}").into(),
+                (_, true) if !configured => setup_notice(setup_ip.as_deref()).into(),
                 (_, true) => "No screen configured.\nOpen the web panel of the tablet, «Composer» page.".into(),
                 _ => "".into(),
             });
@@ -1058,6 +1072,31 @@ fn local_ip(broker: &(String, u16)) -> Option<String> {
     (!ip.is_unspecified()).then(|| ip.to_string())
 }
 
+/// Notice of a tablet just installed, with nothing configured yet.
+fn setup_notice(ip: Option<&str>) -> String {
+    match ip {
+        Some(ip) => format!("Welcome to Wally.\nOpen http://{ip} in the browser of a computer or phone on the same network, then set up the «Network» and «MQTT» pages."),
+        None => "Welcome to Wally.\nThis tablet has no network yet: connect it, then its address will appear here.".into(),
+    }
+}
+
+/// Address for opening the web panel: the one of the default route, otherwise that of any connected
+/// network (for example the USB cable, which has no gateway).
+fn panel_ip() -> Option<String> {
+    let dummy = (String::new(), 9);
+    local_ip(&dummy).or_else(|| {
+        let table = std::fs::read_to_string("/proc/net/route").ok()?;
+        route_networks(&table).into_iter().find_map(|net| local_ip(&((net | std::net::Ipv4Addr::new(0, 0, 0, 1)).to_string(), 9)))
+    })
+}
+
+/// Networks in /proc/net/route, except the default route (addresses are in hexadecimal, in the byte order
+/// of the processor: little endian on all the tablets).
+fn route_networks(table: &str) -> Vec<std::net::Ipv4Addr> {
+    let hex = |f: Option<&str>| u32::from_str_radix(f?, 16).ok().map(|n| std::net::Ipv4Addr::from(n.to_le_bytes()));
+    table.lines().skip(1).filter_map(|l| hex(l.split_whitespace().nth(1))).filter(|n| !n.is_unspecified()).collect()
+}
+
 /// Local time and date (busybox `date` follows /etc/localtime).
 fn local_now() -> (String, String) {
     let out = std::process::Command::new("date").arg("+%H:%M %u %d %m").output().ok();
@@ -1122,6 +1161,13 @@ mod tests {
             assert_eq!(battery_in(&root), (86, true));
             std::fs::remove_dir_all(&root).unwrap();
         }
+    }
+
+    #[test]
+    fn networks_of_the_route_table() {
+        let table = "Iface\tDestination\tGateway\tFlags\nwlan0\t00000000\t0101A8C0\t0003\nusb0\t002A10AC\t00000000\t0001\n";
+        assert_eq!(route_networks(table), [std::net::Ipv4Addr::new(172, 16, 42, 0)]);
+        assert!(setup_notice(Some("xxx.xxx.xxx.xxx")).contains("http://xxx.xxx.xxx.xxx "));
     }
 
     #[test]

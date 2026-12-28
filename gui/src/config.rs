@@ -1,10 +1,14 @@
 //! Configuration file: `/var/lib/wally/config/gui.toml` (see `paths`), or the path given as argument.
 //! It is also written by the web panel (wally-web), which then restarts the app.
+//!
+//! On a tablet just installed the file does not exist yet: the app starts anyway with the default
+//! values and without MQTT, and shows how to open the web panel.
 
 use serde::Deserialize;
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, Default)]
 pub struct Config {
+    #[serde(default)]
     pub mqtt: MqttConfig,
     #[serde(default)]
     pub display: DisplayConfig,
@@ -14,6 +18,8 @@ pub struct Config {
 
 #[derive(Deserialize, Clone)]
 pub struct MqttConfig {
+    /// Address of the broker; empty = not configured yet
+    #[serde(default)]
     pub host: String,
     #[serde(default = "default_port")]
     pub port: u16,
@@ -23,6 +29,23 @@ pub struct MqttConfig {
     pub password: String,
     #[serde(default = "default_client_id")]
     pub client_id: String,
+}
+
+impl Default for MqttConfig {
+    fn default() -> Self {
+        MqttConfig { host: String::new(), port: default_port(), username: String::new(), password: String::new(), client_id: default_client_id() }
+    }
+}
+
+impl MqttConfig {
+    pub fn configured(&self) -> bool {
+        !self.host.trim().is_empty()
+    }
+
+    /// "address:port", empty if the broker is not configured.
+    pub fn broker(&self) -> String {
+        if self.configured() { format!("{}:{}", self.host, self.port) } else { String::new() }
+    }
 }
 
 #[derive(Deserialize, Clone)]
@@ -86,9 +109,16 @@ pub fn path() -> std::path::PathBuf {
 
 impl Config {
     pub fn load() -> Result<Config, String> {
-        let path = path();
-        let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut cfg: Config = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        Config::load_from(&path())
+    }
+
+    /// A missing file is a tablet not configured yet; a file that cannot be read or is wrong is an error.
+    fn load_from(path: &std::path::Path) -> Result<Config, String> {
+        let mut cfg: Config = match std::fs::read_to_string(path) {
+            Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
         if cfg.mqtt.client_id == default_client_id() || cfg.mqtt.client_id == OLD_CLIENT_ID {
             // Two clients with the same ID kick each other out: with the default name the last digits
             // of the MAC address are added, so every tablet has its own.
@@ -104,4 +134,29 @@ fn mac_suffix() -> Option<String> {
     let mac = ["wlan0", "eth0"].iter().find_map(|i| std::fs::read_to_string(format!("/sys/class/net/{i}/address")).ok())?;
     let hex: String = mac.trim().chars().filter(|c| c.is_ascii_hexdigit()).collect();
     hex.get(hex.len().checked_sub(6)?..).map(String::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_file_is_a_new_tablet() {
+        let dir = std::env::temp_dir().join(format!("wally-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("gui.toml");
+        let c = Config::load_from(&file).unwrap();
+        assert!(!c.mqtt.configured() && c.mqtt.broker().is_empty());
+        assert_eq!((c.display.brightness, c.display.screen_off_secs), (160, 120));
+        // without the [mqtt] section the other settings still count
+        std::fs::write(&file, "[display]\nbrightness = 90\n").unwrap();
+        let c = Config::load_from(&file).unwrap();
+        assert!(!c.mqtt.configured() && c.display.brightness == 90);
+        std::fs::write(&file, "[mqtt]\nhost = \"xxx.xxx.xxx.xxx\"\n").unwrap();
+        assert_eq!(Config::load_from(&file).unwrap().mqtt.broker(), "xxx.xxx.xxx.xxx:1883");
+        // a wrong file is not mistaken for a new tablet
+        std::fs::write(&file, "[mqtt\n").unwrap();
+        assert!(Config::load_from(&file).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

@@ -1,5 +1,6 @@
 //! MQTT client in a separate thread. Messages reach the UI through a callback;
 //! after every (re)connection it subscribes again to all the topics of the layout.
+//! Without a configured broker there is no thread and commands are dropped.
 
 use rumqttc::{Client, Event, Incoming, MqttOptions, QoS};
 use std::collections::BTreeSet;
@@ -17,12 +18,15 @@ pub enum Msg {
 
 #[derive(Clone)]
 pub struct Mqtt {
-    client: Client,
+    client: Option<Client>, // None = broker not configured
     topics: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl Mqtt {
     pub fn start(cfg: &MqttConfig, on_msg: impl Fn(Msg) + Send + 'static) -> Mqtt {
+        if !cfg.configured() {
+            return Mqtt { client: None, topics: Default::default() };
+        }
         let mut opts = MqttOptions::new(cfg.client_id.clone(), cfg.host.clone(), cfg.port);
         opts.set_keep_alive(Duration::from_secs(30));
         opts.set_max_packet_size(512 * 1024, 64 * 1024);
@@ -33,7 +37,7 @@ impl Mqtt {
 
         let topics = Arc::new(Mutex::new(BTreeSet::<String>::new()));
 
-        let mqtt = Mqtt { client: client.clone(), topics: topics.clone() };
+        let mqtt = Mqtt { client: Some(client.clone()), topics: topics.clone() };
         std::thread::Builder::new()
             .name("mqtt".into())
             .spawn(move || {
@@ -64,19 +68,21 @@ impl Mqtt {
 
     /// Replaces the topic list: subscribes to the new ones and leaves those no longer used.
     pub fn set_topics(&self, new: BTreeSet<String>) {
+        let Some(client) = &self.client else { return };
         let mut cur = self.topics.lock().unwrap();
         for t in cur.difference(&new) {
-            let _ = self.client.try_unsubscribe(t.clone());
+            let _ = client.try_unsubscribe(t.clone());
         }
         for t in new.difference(&cur) {
-            let _ = self.client.try_subscribe(t.clone(), QoS::AtMostOnce);
+            let _ = client.try_subscribe(t.clone(), QoS::AtMostOnce);
         }
         *cur = new;
     }
 
     pub fn publish(&self, topic: &str, payload: &str) {
+        let Some(client) = &self.client else { return eprintln!("MQTT not configured: {topic} not sent") };
         println!("→ {topic} = {payload}");
-        if let Err(e) = self.client.try_publish(topic, QoS::AtLeastOnce, false, payload.as_bytes().to_vec()) {
+        if let Err(e) = client.try_publish(topic, QoS::AtLeastOnce, false, payload.as_bytes().to_vec()) {
             eprintln!("publish failed on {topic}: {e}");
         }
     }

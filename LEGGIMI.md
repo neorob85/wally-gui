@@ -90,7 +90,8 @@ sh /tmp/wally/setup.sh
 `setup.sh` crea l'utente `wally` e le cartelle, copia i programmi in `/opt/wally`, installa i servizi
 `wally-gui` e `wally-web`, la regola udev e la regola sudo per riavvio e spegnimento, e avvia tutto.
 Si può rieseguire quando si vuole: non sovrascrive i dati che ci sono già. Poi si configura tutto dal
-pannello web, `http://<ip del tablet>/`. Le altre cose da fare a mano (servizio `loopback`, pacchetti
+pannello web, `http://<ip del tablet>/`: finché manca `gui.toml` l'app parte lo stesso, senza MQTT, e
+mostra sullo schermo l'indirizzo da aprire. Le altre cose da fare a mano (servizio `loopback`, pacchetti
 mesa per la GPU) sono in `webserver/README.md`.
 
 ## Tablet con la versione "tab3" (0.5.x)

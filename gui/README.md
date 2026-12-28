@@ -154,7 +154,8 @@ L'avviso `Could not open /dev/tty0` nel log è innocuo: la console viene già sp
 Nella barra in alto, aggiornati ogni 5 s:
 
 - **batteria** (da `/sys/class/power_supply`): icona con la percentuale all'interno, **verde** al 100%, **arancio** in
-  carica, **rossa** se non si sta caricando;
+  carica, **rossa** se non si sta caricando. Se il kernel ne elenca più di una (TB-7305X, tastiere Bluetooth) vale
+  quella del tablet con la percentuale, come nel pannello web;
 - **Wi‑Fi**: quattro livelli (da −55, −65 e −75 dBm in su, come nel pannello web); rossa e barrata se non è collegato,
   assente se il tablet non ha il Wi‑Fi;
 - **Bluetooth**: l'icona compare solo quando c'è almeno un dispositivo collegato.

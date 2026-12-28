@@ -1072,12 +1072,18 @@ fn local_now() -> (String, String) {
 /// Battery percentage and charging state from /sys/class/power_supply
 /// (on the SM-T310: `max170xx_battery`). Returns -1 if there is no battery.
 fn battery() -> (i32, bool) {
-    let Ok(dir) = std::fs::read_dir("/sys/class/power_supply") else { return (-1, false) };
+    battery_in("/sys/class/power_supply".as_ref())
+}
+
+/// Skips the batteries without a percentage (on the TB-7305X the charger chip adds one) and those of
+/// Bluetooth devices (scope "Device").
+fn battery_in(root: &std::path::Path) -> (i32, bool) {
+    let Ok(dir) = std::fs::read_dir(root) else { return (-1, false) };
     for d in dir.flatten() {
         let p = d.path();
         let read = |f: &str| std::fs::read_to_string(p.join(f)).map(|s| s.trim().to_string()).unwrap_or_default();
-        if read("type") == "Battery" {
-            let pct = read("capacity").parse().unwrap_or(-1);
+        if read("type") == "Battery" && read("scope") != "Device" {
+            let Ok(pct) = read("capacity").parse() else { continue };
             let status = read("status");
             return (pct, status == "Charging" || status == "Full");
         }
@@ -1088,6 +1094,31 @@ fn battery() -> (i32, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Writes a fake /sys/class/power_supply: (name, [(file, value)]).
+    fn supplies(test: &str, list: &[(&str, &[(&str, &str)])]) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("wally-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (name, files) in list {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+            for (f, v) in *files {
+                std::fs::write(root.join(name).join(f), format!("{v}\n")).unwrap();
+            }
+        }
+        root
+    }
+
+    #[test]
+    fn battery_with_percentage_wins() {
+        let real: &[(&str, &str)] = &[("type", "Battery"), ("capacity", "86"), ("status", "Charging")];
+        let empty: &[(&str, &str)] = &[("type", "Battery")];
+        let keyboard: &[(&str, &str)] = &[("type", "Battery"), ("scope", "Device"), ("capacity", "12")];
+        for (i, (a, b)) in [("battery", "bq256xx-battery"), ("bq256xx-battery", "battery")].into_iter().enumerate() {
+            let root = supplies(&format!("gui{i}"), &[(a, real), (b, empty), ("hid-battery", keyboard)]);
+            assert_eq!(battery_in(&root), (86, true));
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+    }
 
     #[test]
     fn volume() {

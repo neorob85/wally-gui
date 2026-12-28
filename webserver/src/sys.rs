@@ -57,16 +57,27 @@ fn disk(path: &str) -> Value {
 }
 
 fn battery() -> Value {
-    let Ok(dir) = std::fs::read_dir("/sys/class/power_supply") else { return Value::Null };
+    battery_in("/sys/class/power_supply")
+}
+
+/// The tablet's battery. There can be more than one "Battery": on the TB-7305X the charger chip adds
+/// one without percentage and voltage, and Bluetooth keyboards have their own (scope "Device").
+/// The one with a percentage wins, whatever the order of the directory.
+fn battery_in(root: &str) -> Value {
+    let Ok(dir) = std::fs::read_dir(root) else { return Value::Null };
     let mut bat = Value::Null;
     let mut charger = false;
     for d in dir.flatten() {
         let p = d.path().to_string_lossy().into_owned();
         let r = |f: &str| util::read(&format!("{p}/{f}"));
         match r("type").as_str() {
-            "Battery" => {
+            "Battery" if r("scope") != "Device" => {
+                let capacity = r("capacity").parse::<i64>().ok();
+                if !bat.is_null() && (capacity.is_none() || !bat["capacity"].is_null()) {
+                    continue;
+                }
                 bat = json!({
-                    "capacity": r("capacity").parse::<i64>().ok(),
+                    "capacity": capacity,
                     "status": r("status"),
                     "health": r("health"),
                     "voltage": r("voltage_now").parse::<f64>().ok().map(|v| v / 1e6),
@@ -604,4 +615,53 @@ pub async fn restore(Json(doc): Json<Value>) -> ApiResult {
     }
     let _ = run("rc-service", &[paths::gui_service(), "restart"]).await;
     Ok(Json(json!({ "ok": true, "restored": done })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Writes a fake /sys/class/power_supply: (name, [(file, value)]).
+    fn supplies(test: &str, list: &[(&str, &[(&str, &str)])]) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("wally-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (name, files) in list {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+            for (f, v) in *files {
+                std::fs::write(root.join(name).join(f), format!("{v}\n")).unwrap();
+            }
+        }
+        root
+    }
+
+    #[test]
+    fn battery_with_percentage_wins() {
+        let real: (&str, &[(&str, &str)]) = (
+            "x",
+            &[("type", "Battery"), ("capacity", "86"), ("status", "Charging"), ("voltage_now", "4034000"), ("temp", "307")],
+        );
+        let empty: &[(&str, &str)] = &[("type", "Battery")];
+        let usb: &[(&str, &str)] = &[("type", "USB"), ("online", "1")];
+        let keyboard: &[(&str, &str)] = &[("type", "Battery"), ("scope", "Device"), ("capacity", "12"), ("status", "Discharging")];
+        // same supplies with the names swapped: the order of the directory must not matter
+        for (i, (a, b)) in [("battery", "bq256xx-battery"), ("bq256xx-battery", "battery")].into_iter().enumerate() {
+            let root = supplies(&format!("web{i}"), &[(a, real.1), (b, empty), ("hid-battery", keyboard), ("usb", usb)]);
+            let v = battery_in(root.to_str().unwrap());
+            std::fs::remove_dir_all(&root).unwrap();
+            assert_eq!(v["capacity"], 86);
+            assert_eq!(v["status"], "Charging");
+            assert_eq!(v["voltage"], 4.034);
+            assert_eq!(v["charger"], true);
+        }
+        let root = supplies("web-none", &[("usb", usb), ("hid-battery", keyboard)]);
+        assert!(battery_in(root.to_str().unwrap()).is_null());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Values read on a tablet: `<test binary> --ignored --nocapture real_battery`
+    #[test]
+    #[ignore]
+    fn real_battery() {
+        println!("{:#}", battery());
+    }
 }

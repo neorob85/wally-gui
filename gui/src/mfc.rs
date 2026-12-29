@@ -751,7 +751,11 @@ impl Drop for Stateless {
 }
 
 pub(crate) fn reqbufs(dev: &File, typ: u32, count: u32) -> Result<u32, String> {
-    let mut r = ReqBufs { count, typ, memory: MMAP, ..Default::default() };
+    reqbufs_flags(dev, typ, count, 0)
+}
+
+pub(crate) fn reqbufs_flags(dev: &File, typ: u32, count: u32, flags: u8) -> Result<u32, String> {
+    let mut r = ReqBufs { count, typ, memory: MMAP, flags, ..Default::default() };
     ioctl(dev, 3, 8, &mut r).map_err(ctx("buffers"))?;
     Ok(r.count)
 }

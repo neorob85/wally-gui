@@ -300,3 +300,10 @@ Misure sulla MT-101 (due Cortex-A9, 29/12/2026, di sera con luce artificiale), C
 | posteriore 1600×1200 | 2 | 55% | 122% | 16% |
 
 Il solo elemento sullo schermo, senza webcam: circa 40% di un core.
+
+### Lenovo TB-7305X (dalla 0.8.1)
+
+Due GC2375H, driver `tb7305x-cam` (moduli del port, non di questo progetto). Il kernel dà l'immagine grezza del
+sensore, 1600×1200 a 10 bit; colori, bilanciamento del bianco ed esposizione li fa `src/gc2375h.rs`, che produce
+800×600 o 400×300, al massimo circa 18 immagini al secondo. Anche qui funziona **una telecamera alla volta**.
+L'esposizione è a passi di 10 ms, contro lo sfarfallio delle lampade a 50 Hz.

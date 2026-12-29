@@ -18,6 +18,7 @@ mod capture;
 mod config;
 mod decoder;
 mod ffmpeg;
+mod gc2375h;
 mod h264;
 mod hud;
 mod layout;

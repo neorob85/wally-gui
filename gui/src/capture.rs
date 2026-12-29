@@ -1,8 +1,9 @@
 //! The tablet's own cameras, read straight from the kernel (V4L2 and media controller, no libraries).
 //!
 //! Supported so far: the Rockchip camera interface (`rockchip-cif`) of the Miia MT-101, where the
-//! front and rear sensors share the same bus, so only one at a time can work. On the other tablets
-//! `list` is empty and the functions that need a camera are not offered.
+//! front and rear sensors share the same bus, so only one at a time can work, and the cameras of the
+//! Lenovo TB-7305X (`gc2375h.rs`), again one at a time. On the other tablets `list` is empty and the
+//! functions that need a camera are not offered.
 //!
 //! On a PC (feature `desktop`) there are two fake cameras with a moving picture, for the tests.
 
@@ -98,6 +99,7 @@ pub use imp::Capture;
 #[cfg(feature = "kms")]
 mod imp {
     use super::{Info, Raw};
+    use crate::gc2375h;
     use crate::mfc::{self, CAP, Format, Map, NV12, PixMp, PlaneFmt};
     use std::fs::File;
     use std::os::fd::AsRawFd;
@@ -180,7 +182,7 @@ mod imp {
     }
 
     pub fn list() -> Vec<Info> {
-        let Some(bus) = bus() else { return vec![] };
+        let Some(bus) = bus() else { return gc2375h::list() };
         let mut found: Vec<Info> = bus.sensors.iter().filter_map(|s| {
             let dev = open(&format!("/dev/{}", s.dev)).ok()?;
             let mut sizes = vec![];
@@ -202,11 +204,30 @@ mod imp {
     }
 
     /// Camera turned on; it turns off when it is dropped.
-    pub struct Capture { dev: File, bufs: Vec<Vec<Map>>, size: (usize, usize), stride: usize, last: Instant }
+    pub enum Capture { Cif(Cif), Gc2375h(gc2375h::Capture) }
 
     impl Capture {
-        pub fn open(id: &str, (w, h): (u32, u32)) -> Result<Capture, String> {
-            let bus = bus().ok_or("This tablet has no camera")?;
+        pub fn open(id: &str, size: (u32, u32)) -> Result<Capture, String> {
+            match bus() {
+                Some(bus) => Cif::open(bus, id, size).map(Capture::Cif),
+                None => gc2375h::Capture::open(id, size).map(Capture::Gc2375h),
+            }
+        }
+
+        /// Next picture, written in `raw`; `false` if it does not arrive within `ms`.
+        pub fn next(&mut self, ms: i32, raw: &mut Raw) -> Result<bool, String> {
+            match self {
+                Capture::Cif(c) => c.next(ms, raw),
+                Capture::Gc2375h(c) => c.next(ms, raw),
+            }
+        }
+    }
+
+    /// Camera of the Rockchip interface.
+    pub struct Cif { dev: File, bufs: Vec<Vec<Map>>, size: (usize, usize), stride: usize, last: Instant }
+
+    impl Cif {
+        fn open(bus: Bus, id: &str, (w, h): (u32, u32)) -> Result<Cif, String> {
             let on = bus.sensors.iter().find(|s| s.id == id).ok_or("This tablet does not have that camera")?;
             let ctx = |what: &'static str| move |e: std::io::Error| match e.raw_os_error() {
                 Some(libc::EBUSY) => "Camera in use by another program".to_string(),
@@ -248,11 +269,10 @@ mod imp {
             let mut t = CAP as i32;
             mfc::ioctl(&dev, 1, 18, &mut t).map_err(ctx("start"))?;
             println!("camera: {} on, {w}x{h}", on.name);
-            Ok(Capture { dev, bufs, size: (w as usize, h as usize), stride: (plane[0].bytesperline as usize).max(w as usize), last: Instant::now() })
+            Ok(Cif { dev, bufs, size: (w as usize, h as usize), stride: (plane[0].bytesperline as usize).max(w as usize), last: Instant::now() })
         }
 
-        /// Next picture, written in `raw`; `false` if it does not arrive within `ms`.
-        pub fn next(&mut self, ms: i32, raw: &mut Raw) -> Result<bool, String> {
+        fn next(&mut self, ms: i32, raw: &mut Raw) -> Result<bool, String> {
             let mut p = libc::pollfd { fd: self.dev.as_raw_fd(), events: libc::POLLIN, revents: 0 };
             // SAFETY: p is valid for the whole call
             let ready = unsafe { libc::poll(&mut p, 1, ms) } > 0;
@@ -276,7 +296,7 @@ mod imp {
         }
     }
 
-    impl Drop for Capture {
+    impl Drop for Cif {
         fn drop(&mut self) {
             let mut t = CAP as i32;
             let _ = mfc::ioctl(&self.dev, 1, 19, &mut t);

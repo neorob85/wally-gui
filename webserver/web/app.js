@@ -4,6 +4,8 @@
 // ====================================================================== helpers
 
 const ICONS = {
+  camera: "M3 6h12v12H3zM15 10.5l6-3.5v10l-6-3.5z",
+  copy: "M9 9h11v11H9zM15 9V4H4v11h5",
   volume: "M4 9.5h3.5L13 5v14l-5.5-4.5H4zM16.5 9.2a4 4 0 0 1 0 5.6M19.2 6.5a8 8 0 0 1 0 11",
   dashboard: "M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z",
   wifi: "M2 8.8a15 15 0 0 1 20 0M5.2 12.4a10 10 0 0 1 13.6 0M8.6 15.9a5 5 0 0 1 6.8 0M12 19.5h.01",
@@ -223,6 +225,7 @@ const PAGES = [
   { id: "network", title: t("Network"), icon: "wifi", sub: t("Wi-Fi, IP address and name"), render: pageNetwork },
   { id: "display", title: t("Screen"), icon: "monitor", sub: t("Brightness, turning off and rotation"), render: pageDisplay },
   { id: "audio", title: t("Audio"), icon: "volume", sub: t("Speaker level"), render: pageAudio },
+  { id: "webcam", title: "Webcam", icon: "camera", sub: t("Camera and microphone of the tablet on the network (RTSP)"), render: pageWebcam },
   { id: "composer", title: t("Composer"), icon: "layers", sub: t("Tablet screens: widgets, positions and MQTT bindings"), render: pageComposer },
   { id: "gui", title: "MQTT", icon: "mqtt", sub: t("App state and MQTT broker"), render: pageGui },
   { id: "nuki", title: "NukiHUB", icon: "lock", sub: t("Nuki lock and keypad over Bluetooth, with Home Assistant"), render: pageNuki },
@@ -902,7 +905,7 @@ async function pageBackup(root) {
     let doc;
     try { doc = JSON.parse(await f.text()); } catch (e) { return toast(t("Invalid file"), "err"); }
     if (doc.type !== "wally-backup" && doc.type !== "tab3-backup") return toast(t("This is not a Wally backup"), "err");
-    const what = [doc.hostname && t("name «{name}»", { name: doc.hostname }), doc.timezone && t("time zone"), doc.gui_config && t("configuration of the display app"), doc.gui_layout && t("screens"), doc.gui_cameras && t("cameras"),
+    const what = [doc.hostname && t("name «{name}»", { name: doc.hostname }), doc.timezone && t("time zone"), doc.gui_config && t("configuration of the display app"), doc.gui_layout && t("screens"), doc.gui_cameras && t("cameras"), doc.webcam && "webcam",
       doc.web_config && t("update settings"), doc.authorized_keys != null && t("SSH keys"), doc.wifi && doc.wifi.length && t("{n} Wi-Fi networks", { n: doc.wifi.length })].filter(Boolean);
     if (!(await confirmBox(t("Restore the backup?"), h("div", h("p", t("Backup of {when} (firmware {fw}). These will be replaced:", { when: doc.created || "?", fw: doc.firmware || "?" })), h("ul", what.map((w) => h("li", w)))), t("Restore")))) return;
     try { const r = await POST("/restore", doc); toast(t("Restored: ") + r.restored.join(", "), "ok"); } catch (e) { toast(e.message, "err"); }

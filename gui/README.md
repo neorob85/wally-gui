@@ -20,11 +20,15 @@ Interfaccia in inglese. App Rust + [Slint](https://slint.dev) 1.19 che disegna *
 | `src/config.rs` | lettura di `/var/lib/wally/config/gui.toml` (se manca: valori predefiniti, senza MQTT) |
 | `src/cameras.rs` | formato di `cameras.json` (**usato anche dal pannello web**) |
 | `src/camera.rs` | telecamere: RTSP, immagine singola HTTP, nuovi tentativi, prova dal pannello |
+| `src/capture.rs` | fotocamere del tablet (V4L2 e media controller): per ora `rockchip-cif` della Miia MT-101; rotazione delle immagini |
+| `src/local.rs` | un solo lettore della fotocamera, condiviso tra gli elementi sullo schermo e la webcam |
+| `src/webcam.rs` | formato di `webcam.json` (**usato anche dal pannello web**) |
+| `src/rtsp.rs` | webcam: server RTSP (TCP e UDP, login Digest), compressione H.264 e AAC con `ffmpeg` |
 | `src/mfc.rs` | decodifica H.264 con il chip video, V4L2: decoder *stateful* (`s5p-mfc` del SM-T310) o *stateless* (Hantro dei Rockchip, Miia MT-101; request API), scelto da solo |
 | `src/ffmpeg.rs`, `src/decoder.rs` | decodifica H.264 con la CPU (programma `ffmpeg`), sul PC e sui tablet senza decoder hardware (Lenovo TB-7305X); `decoder.rs` sceglie tra i due |
 | `src/h264.rs` | intestazioni H.264: SPS riscritto per il video senza ritardo; per i decoder stateless SPS, PPS, fette, POC e riferimenti |
 | `src/ages.rs` | da quanto tempo un valore è aggiornato o non cambia (orari in `/var/lib/wally/state/ages.json`) |
-| `src/audio.rs` | uscita audio ALSA senza librerie, regolatori presi dal profilo UCM |
+| `src/audio.rs` | uscita audio e microfono ALSA senza librerie, regolatori presi dal profilo UCM |
 | `src/screen.rs` | retroilluminazione, tocchi, calibrazione del touch |
 | `src/offscreen.rs` | prova sul PC senza finestra (feature `desktop`) |
 | `assets/` | icone e font, condivisi con l'anteprima del composer |
@@ -32,7 +36,7 @@ Interfaccia in inglese. App Rust + [Slint](https://slint.dev) 1.19 che disegna *
 ## Schermate (dalla 0.3.0)
 
 `/var/lib/wally/config/layout.json`, scritto dal composer: schede, elementi (`panel`, `button`, `switch`,
-`sensor`, `climate`, `lock`, `camera`), posizioni e collegamenti MQTT. L'app controlla il file ogni secondo e lo
+`sensor`, `climate`, `lock`, `camera`, `tabletcam`), posizioni e collegamenti MQTT. L'app controlla il file ogni secondo e lo
 ricarica senza riavviarsi; se è sbagliato tiene quello precedente e segnala l'errore al pannello web.
 
 - Posizioni in celle, separate per schermo orizzontale (`land`, 48×24) e verticale (`port`, 32×44):
@@ -264,3 +268,35 @@ intero resta attiva solo la telecamera ingrandita.
   Non gestiti: video interlacciato (a campi) e FMO. Velocità sul RK3066: 640×360 ~70/s,
   1280×720 ~25/s, 1920×1080 ~11/s, limitata dalla conversione NV12→RGBA sulla CPU, non dal
   decoder. Le immagini B si riordinano secondo `max_num_reorder_frames` della VUI.
+
+## Fotocamera del tablet e webcam (dalla 0.8.0)
+
+Elemento `tabletcam` («Fotocamera del tablet» nel composer): `bind.camera` = `front` o `rear`, `rotate`
+(0/90/180/270, in senso orario) e `mirror`. Sul PC (feature `desktop`) ci sono due fotocamere finte.
+
+La **webcam** offre fotocamera e microfono come flusso RTSP, `rtsp://<tablet>:8554/webcam`, H.264 (baseline,
+un'immagine completa ogni 2 s) e AAC mono a 16 kHz. Si configura dalla pagina «Webcam» del pannello, che scrive
+`/var/lib/wally/secrets/webcam.json`; l'app lo rilegge senza riavviarsi. **È spenta finché non la si attiva.**
+Lo stato (per il pannello) è in `/run/wally/webcam.json`.
+
+- **Login**: Digest, oppure nessuno se lo si toglie nella pagina. L'RTSP non è cifrato: video e audio viaggiano
+  in chiaro anche con la password. Non aprire la porta sul router.
+- Il pannello web non ha login: chi è nella rete può cambiare queste impostazioni o scattare una foto.
+- Fotocamera, microfono e `ffmpeg` sono accesi solo mentre qualcuno guarda, più 8 s; intanto nella barra in alto c'è una
+  telecamera rossa. Serve il pacchetto `ffmpeg` (il pannello può installarlo). Al massimo 6 connessioni.
+- I due sensori della MT-101 condividono il bus: ne funziona **uno alla volta**. La webcam ha la precedenza; un
+  elemento con l'altra fotocamera scrive che è in uso.
+- Se le impostazioni sono sbagliate la webcam si spegne, invece di tenere quelle precedenti come fanno layout e telecamere.
+- Il primo secondo di audio è muto: l'ingresso del WM8960 si assesta con un forte colpo.
+- Un altro Wally può mostrare questa webcam come telecamera RTSP normale.
+- Perché non il chip video: con il kernel attuale quello dell'RK3066 comprime solo JPEG.
+
+Misure sulla MT-101 (due Cortex-A9, 29/12/2026, di sera con luce artificiale), CPU in percento di un core:
+
+| Webcam | Immagini/s | app | video | audio |
+|---|---|---|---|---|
+| anteriore 640×480, 10/s | 10 | 18% | 69% | 10% |
+| posteriore 800×600, 12/s | 7–8 (limite della fotocamera con poca luce) | 57% | 120% | 12% |
+| posteriore 1600×1200 | 2 | 55% | 122% | 16% |
+
+Il solo elemento sullo schermo, senza webcam: circa 40% di un core.

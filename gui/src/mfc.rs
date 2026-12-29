@@ -14,33 +14,34 @@ use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::time::{Duration, Instant};
+use crate::ffmpeg::yuv_row;
 use crate::h264;
 
 const OUT: u32 = 10; // V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE: compressed data to the decoder
-const CAP: u32 = 9; // V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE: pictures from the decoder
+pub(crate) const CAP: u32 = 9; // V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE: pictures from the decoder
 const MMAP: u32 = 1;
 const fn fourcc(c: &[u8; 4]) -> u32 { u32::from_le_bytes(*c) }
 const H264: u32 = fourcc(b"H264");
-const NV12: u32 = fourcc(b"NV12");
+pub(crate) const NV12: u32 = fourcc(b"NV12");
 const NM12: u32 = fourcc(b"NM12"); // NV12 with the two planes in separate buffers
 const TM12: u32 = fourcc(b"TM12"); // NV12MT: 64×32 tiles of the MFC v5
 const IN_SIZE: u32 = 1024 * 1024; // one compressed frame
 const S264: u32 = fourcc(b"S264"); // H.264 in slices, for stateless decoders
 
 #[repr(C)] #[derive(Clone, Copy, Default)]
-struct PlaneFmt { sizeimage: u32, bytesperline: u32, reserved: [u16; 6] }
+pub(crate) struct PlaneFmt { pub sizeimage: u32, pub bytesperline: u32, reserved: [u16; 6] }
 #[repr(C, packed)] #[derive(Clone, Copy)]
-struct PixMp { width: u32, height: u32, pixelformat: u32, field: u32, colorspace: u32, plane: [PlaneFmt; 8], num_planes: u8, flags: u8, rest: [u8; 10] }
+pub(crate) struct PixMp { pub width: u32, pub height: u32, pub pixelformat: u32, pub field: u32, pub colorspace: u32, pub plane: [PlaneFmt; 8], pub num_planes: u8, pub flags: u8, pub rest: [u8; 10] }
 #[repr(C)] #[derive(Clone, Copy)]
-union FmtU { pix: PixMp, raw: [u8; 200], _align: [usize; 25] }
+pub(crate) union FmtU { pub pix: PixMp, raw: [u8; 200], _align: [usize; 25] }
 #[repr(C)] #[derive(Clone, Copy)]
-struct Format { typ: u32, u: FmtU }
+pub(crate) struct Format { pub typ: u32, pub u: FmtU }
 #[repr(C)] #[derive(Clone, Copy, Default)]
 struct ReqBufs { count: u32, typ: u32, memory: u32, capabilities: u32, flags: u8, reserved: [u8; 3] }
 #[repr(C)] #[derive(Clone, Copy, Default)]
-struct Plane { bytesused: u32, length: u32, m: usize, data_offset: u32, reserved: [u32; 11] }
+pub(crate) struct Plane { bytesused: u32, length: u32, m: usize, data_offset: u32, reserved: [u32; 11] }
 #[repr(C)] #[derive(Clone, Copy)]
-struct Buffer { index: u32, typ: u32, bytesused: u32, flags: u32, field: u32, timestamp: [i64; 2], timecode: [u32; 4], sequence: u32, memory: u32, planes: *mut Plane, length: u32, reserved2: u32, request_fd: i32 }
+pub(crate) struct Buffer { index: u32, typ: u32, bytesused: u32, flags: u32, field: u32, timestamp: [i64; 2], timecode: [u32; 4], sequence: u32, memory: u32, planes: *mut Plane, length: u32, reserved2: u32, request_fd: i32 }
 #[repr(C)] #[derive(Clone, Copy, Default)]
 struct Control { id: u32, value: i32 }
 #[repr(C)] #[derive(Clone, Copy, Default)]
@@ -51,13 +52,13 @@ struct Capability { driver: [u8; 16], card: [u8; 32], bus: [u8; 32], version: u3
 struct FmtDesc { index: u32, typ: u32, flags: u32, description: [u8; 32], pixelformat: u32, mbus: u32, reserved: [u32; 3] }
 
 const fn ioc<T>(dir: u32, nr: u32) -> u32 { ioc_of::<T>(b'V', dir, nr) }
-const fn ioc_of<T>(kind: u8, dir: u32, nr: u32) -> u32 { dir << 30 | (size_of::<T>() as u32) << 16 | (kind as u32) << 8 | nr }
+pub(crate) const fn ioc_of<T>(kind: u8, dir: u32, nr: u32) -> u32 { dir << 30 | (size_of::<T>() as u32) << 16 | (kind as u32) << 8 | nr }
 
-fn ioctl<T>(f: &File, dir: u32, nr: u32, arg: &mut T) -> io::Result<()> {
+pub(crate) fn ioctl<T>(f: &File, dir: u32, nr: u32, arg: &mut T) -> io::Result<()> {
     ioctl_req(f.as_raw_fd(), ioc::<T>(dir, nr), arg as *mut T as *mut libc::c_void)
 }
 
-fn ioctl_req(fd: i32, req: u32, arg: *mut libc::c_void) -> io::Result<()> {
+pub(crate) fn ioctl_req(fd: i32, req: u32, arg: *mut libc::c_void) -> io::Result<()> {
     loop {
         // SAFETY: the types have the same memory layout as the kernel structures
         // (sizes checked in the tests) and «arg» stays valid for the whole call.
@@ -75,14 +76,14 @@ fn ctx(what: &str) -> impl Fn(io::Error) -> String + '_ {
     move |e| format!("video decoder, {what}: {e}")
 }
 
-struct Map { ptr: *mut u8, len: usize }
+pub(crate) struct Map { ptr: *mut u8, pub len: usize }
 impl Map {
     fn new(f: &File, offset: usize, len: usize) -> io::Result<Map> {
         // SAFETY: new mapping, freed in Drop
         let p = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, f.as_raw_fd(), offset as _) };
         if p == libc::MAP_FAILED { Err(io::Error::last_os_error()) } else { Ok(Map { ptr: p as *mut u8, len }) }
     }
-    fn slice(&self) -> &[u8] {
+    pub fn slice(&self) -> &[u8] {
         // SAFETY: mapping valid for len bytes; read only when the buffer is ours (after DQBUF)
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
@@ -749,13 +750,13 @@ impl Drop for Stateless {
     }
 }
 
-fn reqbufs(dev: &File, typ: u32, count: u32) -> Result<u32, String> {
+pub(crate) fn reqbufs(dev: &File, typ: u32, count: u32) -> Result<u32, String> {
     let mut r = ReqBufs { count, typ, memory: MMAP, ..Default::default() };
     ioctl(dev, 3, 8, &mut r).map_err(ctx("buffers"))?;
     Ok(r.count)
 }
 
-fn map_buf(dev: &File, typ: u32, index: u32) -> Result<Vec<Map>, String> {
+pub(crate) fn map_buf(dev: &File, typ: u32, index: u32) -> Result<Vec<Map>, String> {
     let mut planes = [Plane::default(); 8];
     let mut b = Stateful::buffer(typ, index, &mut planes);
     ioctl(dev, 3, 9, &mut b).map_err(ctx("buffer"))?;
@@ -763,7 +764,7 @@ fn map_buf(dev: &File, typ: u32, index: u32) -> Result<Vec<Map>, String> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn qbuf(dev: &File, typ: u32, index: u32, used: u32, nplanes: usize, flags: u32, request_fd: i32, sec: u64) -> Result<(), String> {
+pub(crate) fn qbuf(dev: &File, typ: u32, index: u32, used: u32, nplanes: usize, flags: u32, request_fd: i32, sec: u64) -> Result<(), String> {
     let mut planes = [Plane::default(); 8];
     planes[0].bytesused = used;
     let mut b = Stateful::buffer(typ, index, &mut planes);
@@ -775,7 +776,7 @@ fn qbuf(dev: &File, typ: u32, index: u32, used: u32, nplanes: usize, flags: u32,
 }
 
 /// Returned buffer: index, tag in ns, flags. `None` = none ready.
-fn dqbuf(dev: &File, typ: u32) -> Result<Option<(u32, u64, u32)>, String> {
+pub(crate) fn dqbuf(dev: &File, typ: u32) -> Result<Option<(u32, u64, u32)>, String> {
     let mut planes = [Plane::default(); 8];
     let mut b = Stateful::buffer(typ, 0, &mut planes);
     for _ in 0..100 {
@@ -809,21 +810,6 @@ fn detile(src: &[u8], dst: &mut [u8], stride: usize, buf_h: usize, rows: usize) 
                     d.copy_from_slice(&tile[r * TW..][..len]);
                 }
             }
-        }
-    }
-}
-
-/// One row from YUV (BT.601, reduced range 16–235) to RGBA, with integers.
-pub(crate) fn yuv_row(y: &[u8], uv: &[u8], out: &mut [u8]) {
-    for ((y, c), o) in y.chunks(2).zip(uv.chunks_exact(2)).zip(out.chunks_mut(8)) {
-        let (u, v) = (c[0] as i32 - 128, c[1] as i32 - 128);
-        let (r, g, b) = (102 * v + 32, -25 * u - 52 * v + 32, 129 * u + 32);
-        for (y, o) in y.iter().zip(o.chunks_exact_mut(4)) {
-            let l = 75 * (*y as i32 - 16);
-            o[0] = ((l + r) >> 6).clamp(0, 255) as u8;
-            o[1] = ((l + g) >> 6).clamp(0, 255) as u8;
-            o[2] = ((l + b) >> 6).clamp(0, 255) as u8;
-            o[3] = 255;
         }
     }
 }

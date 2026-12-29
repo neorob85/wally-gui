@@ -555,6 +555,8 @@ export component AppWindow inherits Window {
     in property <image> wifi-icon;
     in property <bool> bluetooth;         // at least one device connected
     in property <image> bluetooth-icon;
+    in property <bool> webcam;            // the network is receiving camera and microphone
+    in property <image> webcam-icon;
     in property <[Tile]> tiles;
     in property <[Tab]> tabs;
     in property <int> current-tab;
@@ -584,6 +586,7 @@ export component AppWindow inherits Window {
             spacing: (narrow ? 10 : 14) * u;
             Text { text: root.clock; font-size: 34 * u; font-weight: 700; color: Theme.text; vertical-alignment: center; }
             if !narrow: Text { text: root.date; font-size: 20 * u; color: Theme.muted; vertical-alignment: center; }
+            if root.webcam: BarIcon { source: root.webcam-icon; colorize: Theme.red; }
             if root.bluetooth: BarIcon { source: root.bluetooth-icon; colorize: Theme.accent-text; }
             if root.wifi >= 0: BarIcon { source: root.wifi-icon; colorize: root.wifi == 0 ? Theme.red : Theme.text; }
             if root.battery >= 0: Battery { level: root.battery; charging: root.charging; }

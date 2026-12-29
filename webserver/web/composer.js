@@ -14,6 +14,7 @@ const WIDGETS = {
   climate: { name: t("Climate"), icon: "thermo", size: [24, 16], min: [9, 7], help: t("Temperature, mode and fan") },
   lock: { name: t("Lock"), icon: "lock", size: [12, 8], min: [10, 6], help: t("Open / close") },
   camera: { name: t("Camera"), icon: "camera", size: [18, 12], min: [7, 6], help: t("Live video or images at intervals") },
+  tabletcam: { name: t("Tablet camera"), icon: "tablet", size: [18, 12], min: [7, 6], help: t("What the camera of this tablet sees") },
 };
 // ready-made buttons for the tablet: the app runs them without MQTT and always asks for confirmation
 const SYSTEM = [
@@ -34,7 +35,7 @@ const LOCK_DEFAULT = { open: "Open", unlock: "Unlock", lock: "Lock" };
 /** Those shown: like `lock_buttons` in layout.rs. */
 const lockButtons = (w) => Object.keys(LOCK_DEFAULT).filter((k) => !(w.hide || []).includes(k) && (k !== "open" || (w.bind || {}).payload_open)).map((k) => ((w.labels || {})[k] || "").trim() || LOCK_DEFAULT[k]);
 const FIELDS = {
-  panel: [], camera: [],
+  panel: [], camera: [], tabletcam: [],
   button: [["command_topic", t("Command topic"), TOPIC], ["payload_press", t("Value to send"), TEXT, "PRESS"], ...F_AVAIL],
   switch: [["state_topic", t("State topic"), TOPIC], ["json_key", t("JSON field of the state"), TEXT, t("empty if not JSON")], ["command_topic", t("Command topic"), TOPIC],
     ["payload_on", t("Command to turn on"), TEXT, "ON"], ["payload_off", t("Command to turn off"), TEXT, "OFF"], ["state_on", t("«On» state"), TEXT, t("like the command")], ...F_AVAIL],
@@ -56,6 +57,8 @@ const FIELDS = {
 let HUD_ICONS = null;
 // stays in memory when changing page, so unsaved changes are not lost
 let DRAFT = null;
+/** Names of the cameras of the tablet. */
+const TABLET_CAMERAS = { front: t("tabletcam|Front"), rear: t("tabletcam|Rear") };
 const CAM_SHOTS = {}; // last test image of each camera, for the preview
 
 const newId = () => "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -143,7 +146,7 @@ const textWidth = (t, size, bold) => { measurer = measurer || document.createEle
 function drawTile(box, w, W, H, C, s) {
   const p = painter(box, C, s), b = w.bind || {}, title = w.title || "";
   const range = b.min != null && b.max != null && b.max > b.min;
-  const ic = w.icon || { button: "press", switch: "power", sensor: "gauge", climate: "thermo", lock: "lock", camera: "camera" }[w.type];
+  const ic = w.icon || { button: "press", switch: "power", sensor: "gauge", climate: "thermo", lock: "lock", camera: "camera", tabletcam: "tablet" }[w.type];
   if (w.type === "panel") {
     p.frame(0, 0, W, H, "panel");
     if (title) p.heading(title, 24 * s, 16 * s, W - 48 * s);
@@ -188,7 +191,7 @@ function drawTile(box, w, W, H, C, s) {
     p.text(title, lx, pad + i / 2 - 28 * s, W - lx - pad, 30 * s, 24 * s, { bold: true, align: "left" });
     p.text(w.age ? "locked for 12 s" : "locked", lx, pad + i / 2 + 2 * s, W - lx - pad, 26 * s, 20 * s, { color: C.accentText, align: "left" });
     btns.forEach((t, k) => { const x = pad + k * (bw + gap); p.frame(x, H - bt - pad, bw, bt, "btn"); p.text(t, x, H - bt - pad, bw, bt, Math.min(22 * s, bw * .2), { bold: true }); });
-  } else if (w.type === "camera") {
+  } else if (w.type === "camera" || w.type === "tabletcam") {
     const pad = 10 * s, iw = W - 2 * pad, ih = H - 2 * pad, bar = Math.min(40 * s, H * .24), z = Math.min(iw, ih) * .3, live = b.refresh == null, img = CAM_SHOTS[b.camera];
     p.frame(0, 0, W, H, "tile");
     if (img) p.add(h("img.hud-abs", { src: img, draggable: "false", style: { left: pad + "px", top: pad + "px", width: iw + "px", height: ih + "px", objectFit: "cover", borderRadius: 8 * s + "px" } }));
@@ -248,7 +251,7 @@ function drawTile(box, w, W, H, C, s) {
 // --------------------------------------------------------------- page
 
 async function pageComposer(root) {
-  const [cfg, st, saved, cam] = await Promise.all([loadGuiConfig(), GET("/gui/state"), GET("/gui/layout"), GET("/gui/cameras"),
+  const [cfg, st, saved, cam, webcam] = await Promise.all([loadGuiConfig(), GET("/gui/state"), GET("/gui/layout"), GET("/gui/cameras"), GET("/webcam"),
     // the fonts are needed at once: the texts to centre are measured with them
     document.fonts.load('700 20px "Wally Sans"').catch(() => {}), document.fonts.load('400 20px "Wally Sans"').catch(() => {}),
     HUD_ICONS ? null : fetch("hud/icons.json").then((r) => r.json()).then((j) => { HUD_ICONS = j; })]);
@@ -260,6 +263,7 @@ async function pageComposer(root) {
   const D = DRAFT;
   let devices = saved.devices || { entities: [], ignored: {}, time: "" };
   let heard = [];              // topics listened to
+  const own = (webcam.state || {}).cameras || [];   // cameras of the tablet itself
   let cameras = cam.cameras;   // without passwords: the tablet never sends them back
   let sel = null;              // id of the selected widget
   let scale = 1;
@@ -340,6 +344,8 @@ async function pageComposer(root) {
       const c = e || (cameras.length === 1 ? cameras[0] : null);
       if (c) { w.title = c.name; w.bind.camera = c.id; }
       w.bind.audio = "full";
+    } else if (type === "tabletcam") {
+      if (own.length) Object.assign(w.bind, own.some((c) => c.id === "front") ? { camera: "front", mirror: true } : { camera: own[0].id });
     } else if (e && e.system) Object.assign(w, { title: e.name, icon: e.icon, confirm: true, bind: { action: e.system } });
     else if (e) bindTo(w, e);
     return w;
@@ -463,7 +469,7 @@ async function pageComposer(root) {
   function renderPalette() {
     elPalette.replaceChildren(
       h("h3", t("Widgets")), h("div.hint", t("Drag them onto the screen, or tap them to add them")),
-      h("div.cmp-pal", Object.entries(WIDGETS).map(([t, d]) => dragSource(h("div.cmp-item", { title: d.help }, hudIcon(d.icon), d.name), t))),
+      h("div.cmp-pal", Object.entries(WIDGETS).filter(([t]) => t !== "tabletcam" || own.length).map(([t, d]) => dragSource(h("div.cmp-item", { title: d.help }, hudIcon(d.icon), d.name), t))),
       h("h3", t("System")),
       h("div.cmp-pal", SYSTEM.map((d) => dragSource(h("div.cmp-item", { title: d.help }, hudIcon(d.icon), d.name), "button", d))),
       h("h3", t("Cameras")),
@@ -706,11 +712,27 @@ async function pageComposer(root) {
     ];
   }
 
+  function tabletcamProps(w, b) {
+    const set = (k, v) => { change(() => { if (v) b[k] = v; else delete b[k]; }, w.id + k); renderScreen(); renderProps(); };
+    return [
+      problem(w) ? h("div.alert.warn", icon("alert"), problem(w)) : null,
+      own.length ? field(t("Camera"), segmented(own.map((c) => [c.id, TABLET_CAMERAS[c.id]]), b.camera, (v) => {
+        change(() => { b.camera = v; if (v === "front") b.mirror = true; else delete b.mirror; }); renderScreen(); renderProps();
+      })) : null,
+      field(t("Rotation"), segmented([[0, "0°"], [90, "90°"], [180, "180°"], [270, "270°"]], b.rotate || 0, (v) => set("rotate", v))),
+      toggle(b.mirror, t("Like a mirror"), (v) => set("mirror", v)),
+      h("div.hint", t("Tapping the tile opens it in full screen.")),
+      own.length > 1 ? h("div.hint", t("Only one camera at a time can work: while the webcam is sending the other one, this widget says so.")) : null,
+      field(t("In full screen it stays on for (seconds)"), input({ type: "number", min: 10, max: 3600, value: b.awake ?? 120, onchange: (e) => { const n = clamp(Math.round(+e.target.value || 120), 10, 3600); e.target.value = n; change(() => b.awake = n, w.id + "awake"); } }), t("Without touching the screen; then it goes back to the tab.")),
+    ];
+  }
+
   /** What is missing for the widget to work. */
   function problem(w) {
     const b = w.bind || {};
     if (w.type === "panel") return "";
     if (w.type === "camera") return cameras.some((c) => c.id === b.camera) ? "" : t("Choose or add a camera");
+    if (w.type === "tabletcam") return own.some((c) => c.id === b.camera) ? "" : t("This tablet does not have this camera");
     if (w.type === "button") {
       if (b.action === "page") return L().pages.some((p) => p.name === b.page) ? "" : t("The tab to open is missing");
       if (b.action === "reboot" || b.action === "poweroff") return "";
@@ -814,7 +836,7 @@ async function pageComposer(root) {
       return all.some((x) => !x[k] !== !w[k]) ? h("button.btn.sm", { onclick: () => { change(() => all.forEach((x) => setFlag(x, k, w[k]))); renderAll(); toast(t("Applied in all the tabs: remember to save")); } }, text) : null;
     };
     const parts = [h("h3", T.name), field(t("Title"), input({ value: w.title, oninput: (e) => { change(() => w.title = e.target.value, w.id + "title"); upd("title"); } }))];
-    const hasIcon = w.type !== "panel" && w.type !== "camera" && (w.type !== "climate" || (b.min != null && b.max != null));
+    const hasIcon = w.type !== "panel" && !["camera", "tabletcam"].includes(w.type) && (w.type !== "climate" || (b.min != null && b.max != null));
     if (w.type !== "panel" && !w.no_icon) parts.push(field(t("Icon"), iconField(w, T.icon)));
     if (hasIcon) parts.push(toggle(!w.no_icon, t("Show the icon"), (v) => { change(() => setFlag(w, "no_icon", !v)); renderScreen(); renderProps(); }), sameForAll("no_icon", t("Apply to all similar ones")));
     if (w.type === "button") {
@@ -846,6 +868,7 @@ async function pageComposer(root) {
         sameForAll("age", t("Apply to all similar ones")));
     }
     if (w.type === "camera") parts.push(...cameraProps(w, b));
+    else if (w.type === "tabletcam") parts.push(...tabletcamProps(w, b));
     else if (w.type !== "panel" && !["page", "reboot", "poweroff"].includes(b.action)) {
       const e = devices.entities.find((x) => x.uid === b.uid);
       parts.push(h("h3", t("MQTT binding")),

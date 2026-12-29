@@ -107,13 +107,24 @@ pub async fn test(Json(r): Json<Input>) -> ApiResult {
     let _guard = BUSY.try_lock().map_err(|_| ApiError(StatusCode::CONFLICT, tr!("a test is already running", "c'è già una prova in corso")))?;
     let cam = r.complete(&read()?)?;
     cam.check().map_err(ApiError::bad)?;
+    // the file contains the password: readable only by the app user, which deletes it at once
+    wait_picture("cam.request", &serde_json::to_string(&cam).map_err(|e| ApiError::internal(e.to_string()))?).await
+}
+
+/// Asks the display app for a picture through a file of the run folder.
+pub async fn ask_picture(request: &str, content: &str) -> ApiResult {
+    let _guard = BUSY.try_lock().map_err(|_| ApiError(StatusCode::CONFLICT, tr!("a test is already running", "c'è già una prova in corso")))?;
+    wait_picture(request, content).await
+}
+
+/// To be called with `BUSY` locked.
+async fn wait_picture(request: &str, content: &str) -> ApiResult {
     let dir = paths::run_dir();
     let path = |n: &str| dir.join(n);
     for f in ["cam.png", "cam.json", "cam.error"] {
         let _ = std::fs::remove_file(path(f));
     }
-    // the file contains the password: readable only by the app user, which deletes it at once
-    gui::write_user_file(&path("cam.request"), serde_json::to_string(&cam).map_err(|e| ApiError::internal(e.to_string()))?.as_bytes())?;
+    gui::write_user_file(&path(request), content.as_bytes())?;
     for i in 0..450 {
         tokio::time::sleep(Duration::from_millis(100)).await;
         if let Ok(e) = std::fs::read_to_string(path("cam.error")) {
@@ -129,11 +140,11 @@ pub async fn test(Json(r): Json<Input>) -> ApiResult {
             let _ = std::fs::remove_file(path("cam.png"));
             return Ok(Json(info));
         }
-        if i == 50 && path("cam.request").exists() {
+        if i == 50 && path(request).exists() {
             break; // nobody read it
         }
     }
-    let _ = std::fs::remove_file(path("cam.request"));
+    let _ = std::fs::remove_file(path(request));
     Err(ApiError::internal(tr!("the display app does not respond: is it running?", "l'app grafica non risponde: è avviata?")))
 }
 

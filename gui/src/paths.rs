@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! /var/lib/wally/config/    gui.toml, web.toml, layout.json         root:wally 0640
-//! /var/lib/wally/secrets/   cameras.json                            root:wally 0640
+//! /var/lib/wally/secrets/   cameras.json, webcam.json               root:wally 0640
 //!                           nuki.json (NukiHUB: keys of the lock)   root:root  0600
 //! /var/lib/wally/state/     state.json, ages.json, volumes.json,    wally:wally
 //!                           devices.json (data that rebuilds itself)
@@ -85,6 +85,11 @@ pub fn cameras() -> PathBuf {
     if legacy() { Path::new(old::CONFIG).join("cameras.json") } else { data().join("secrets/cameras.json") }
 }
 
+/// Webcam: RTSP stream of the tablet's own camera, with its password.
+pub fn webcam() -> PathBuf {
+    if legacy() { Path::new(old::CONFIG).join("webcam.json") } else { data().join("secrets/webcam.json") }
+}
+
 /// NukiHUB (web panel): keys and PIN of the lock, only for root.
 pub fn nuki() -> PathBuf {
     if legacy() { Path::new(old::ETC).join("nuki.json") } else { data().join("secrets/nuki.json") }
@@ -111,7 +116,7 @@ pub fn devices() -> PathBuf {
 }
 
 /// Temporary files exchanged by the two programs: screenshot and camera test requests and their
-/// answers, `tap` and `perf` for tests.
+/// answers, state of the webcam (`webcam.json`), `tap` and `perf` for tests.
 pub fn run_dir() -> PathBuf {
     match test_root() {
         Some(root) => root.join("run"),

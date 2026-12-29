@@ -14,6 +14,7 @@ mod sys;
 mod term;
 mod update;
 mod util;
+mod webcam_api;
 mod wifi;
 // Layout format, discovery parser and file paths: the same files as the display app
 #[path = "../../gui/src/cameras.rs"]
@@ -24,6 +25,8 @@ mod discovery;
 mod layout;
 #[path = "../../gui/src/paths.rs"]
 mod paths;
+#[path = "../../gui/src/webcam.rs"]
+mod webcam;
 
 use axum::extract::DefaultBodyLimit;
 use axum::http::{header, StatusCode, Uri};
@@ -103,6 +106,9 @@ async fn main() {
         .route("/gui/cameras", get(cameras_api::list).post(cameras_api::save))
         .route("/gui/cameras/onvif", post(cameras_api::onvif))
         .route("/gui/cameras/test", post(cameras_api::test))
+        .route("/webcam", get(webcam_api::get).post(webcam_api::save))
+        .route("/webcam/picture", post(webcam_api::picture))
+        .route("/webcam/ffmpeg", post(webcam_api::install_ffmpeg))
         .route("/nuki", get(nuki::status).post(nuki::command))
         .route("/update", get(update::info))
         .route("/update/settings", post(update::settings_set))

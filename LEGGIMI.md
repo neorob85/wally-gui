@@ -25,8 +25,8 @@ cartella, uguale su tutti i tablet.
 | `sysroot/` | librerie armv7 del tablet per compilare; si crea con `strumenti/prepara-sysroot.sh`, non è nel git |
 | `compila.sh` | compila tutto e crea il pacchetto in `dist/` |
 
-Il pannello web usa quattro file della gui (`gui/src/paths.rs`, `cameras.rs`, `discovery.rs`,
-`layout.rs`) e le sue icone e i font (`gui/assets/`): per questo `gui/` e `webserver/` devono restare
+Il pannello web usa cinque file della gui (`gui/src/paths.rs`, `cameras.rs`, `discovery.rs`,
+`layout.rs`, `webcam.rs`) e le sue icone e i font (`gui/assets/`): per questo `gui/` e `webserver/` devono restare
 una accanto all'altra.
 
 ## Dove stanno i file sul tablet
@@ -39,7 +39,7 @@ dell'utente del tablet.
 |---|---|---|
 | `/opt/wally/releases/<versione>/`, `/opt/wally/current`, `previous` | programmi | root |
 | `/var/lib/wally/config/` | `gui.toml` (app, compresa la password MQTT), `layout.json`, `web.toml` (pannello) | root, gruppo wally, 0640 (`web.toml` 0600) |
-| `/var/lib/wally/secrets/` | `cameras.json` (telecamere con password) | root, gruppo wally, 0640 |
+| `/var/lib/wally/secrets/` | `cameras.json` (telecamere con password), `webcam.json` (webcam del tablet, con password) | root, gruppo wally, 0640 |
 | | `nuki.json` (chiavi e PIN della serratura Nuki) | solo root, 0600 |
 | `/var/lib/wally/state/` | stato dell'app, dispositivi trovati, tempi e volumi; anche la cache dei caratteri (`cache/`) | wally |
 | `/run/wally/` | file di comando temporanei tra pannello e app (screenshot, immagini di prova…) | wally, 0770 |
@@ -115,6 +115,6 @@ funziona. Quando nessun tablet usa più la 0.5.x, i pacchetti si possono creare 
 
 ## Cosa NON mettere qui
 
-Password, configurazioni reali (`gui.toml`, `config.toml`, `cameras.json`), `wpa_supplicant.conf`,
+Password, configurazioni reali (`gui.toml`, `config.toml`, `cameras.json`, `webcam.json`), `wpa_supplicant.conf`,
 chiavi private: restano sui tablet. Qui c'è solo `gui/config.example.toml`, che non contiene dati
 personali.

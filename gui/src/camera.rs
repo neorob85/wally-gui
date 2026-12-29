@@ -9,6 +9,7 @@ use crate::audio;
 use crate::cameras::{Camera, encode};
 use crate::h264;
 use crate::decoder::{Decoder, Frame};
+use crate::local;
 use futures_util::StreamExt;
 use retina::client::{Credentials, PlayOptions, Session, SessionOptions, SetupOptions, TcpTransportOptions, Transport};
 use retina::codec::{CodecItem, FrameFormat, ParameterSetInsertion, ParametersRef, aac, h26x};
@@ -47,6 +48,10 @@ impl Shared {
     }
 }
 
+/// What a widget shows: a camera of the network or the tablet's own one.
+#[derive(Clone, PartialEq)]
+pub enum Source { Network(Camera), Tablet(local::View) }
+
 /// Status shown while connecting (the interface hides it over a picture already there).
 pub const CONNECTING: &str = "Connecting…";
 
@@ -54,10 +59,17 @@ pub const CONNECTING: &str = "Connecting…";
 pub struct Stream { shared: Arc<Shared> }
 
 impl Stream {
-    pub fn start(cam: Camera, mode: Mode, with_audio: bool) -> Stream {
+    pub fn start(source: Source, mode: Mode, with_audio: bool) -> Stream {
         let shared = Arc::new(Shared::default());
         shared.set_status(CONNECTING);
         let s = shared.clone();
+        let cam = match source {
+            Source::Network(c) => c,
+            Source::Tablet(view) => {
+                let _ = std::thread::Builder::new().name("camera".into()).spawn(move || show_local(&view, &s));
+                return Stream { shared };
+            }
+        };
         let _ = std::thread::Builder::new().name("camera".into()).spawn(move || {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
             rt.block_on(async {
@@ -91,6 +103,26 @@ impl Drop for Stream {
     fn drop(&mut self) {
         self.shared.stopped.store(true, Ordering::Relaxed);
         self.shared.stop.notify_one();
+    }
+}
+
+/// The tablet's own camera, as long as the widget stays visible.
+fn show_local(view: &local::View, s: &Shared) {
+    // about 12 pictures per second: smooth enough, and it leaves the processor to the rest
+    const STEP: Duration = Duration::from_millis(80);
+    let pictures = local::Pictures::ask(&view.camera, None, false);
+    let mut due = Instant::now();
+    while !s.stopped.load(Ordering::Relaxed) {
+        match pictures.next(Duration::from_millis(200)) {
+            // while the screen has not taken the previous one yet, another would be wasted work
+            local::News::Frame(raw) if Instant::now() + STEP / 4 >= due && s.frame.lock().unwrap().is_none() => {
+                due = (due + STEP).max(Instant::now());
+                s.show(view.draw(&raw));
+            }
+            local::News::Frame(_) => {}
+            local::News::Status(t) => s.set_status(&t),
+            local::News::Nothing => {}
+        }
     }
 }
 

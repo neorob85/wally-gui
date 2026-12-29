@@ -22,6 +22,7 @@ server, `src/util.rs`).
 | Schermo | luminosità fissa o automatica con il sensore di luce (si applica senza riavvio), spegnimento automatico, rotazione |
 | Composer | schermate dell'app con il drag and drop, ricerca dei dispositivi MQTT, schermo reale |
 | MQTT | stato dell'app, broker MQTT, dispositivi che chiedono conferma |
+| Webcam | fotocamera e microfono del tablet come flusso RTSP: login facoltativo, qualità, rotazione, foto di prova |
 | NukiHUB | serratura Nuki e keypad via Bluetooth, con le entità in Home Assistant |
 | Data e ora | fuso orario, NTP (servizio `ntpd`), data e ora manuali |
 | Accesso | password di `user` (SSH) e `root`, chiavi SSH autorizzate di `user` |
@@ -40,13 +41,14 @@ server, `src/util.rs`).
 | `src/wifi.rs` | Wi‑Fi tramite `iwctl`, IP statico nei file di iwd, DNS |
 | `src/gui.rs` | configurazione dell'app grafica (TOML ↔ JSON) |
 | `src/cameras_api.rs` | elenco e prova delle telecamere; la password non viene mai restituita |
+| `src/webcam_api.rs` | impostazioni della webcam (il flusso lo fa l'app, `gui/src/rtsp.rs`); la password non viene mai restituita |
 | `src/onvif.rs` | legge dalla telecamera i flussi disponibili (solo durante la configurazione) |
 | `src/composer.rs` | layout, ricerca dei dispositivi e ascolto dei topic, screenshot |
 | `src/nuki/` | NukiHUB: `proto.rs` messaggi e cifratura, `ble.rs` Bluetooth (BlueZ), `mod.rs` collegamento e API, `ha.rs` MQTT e discovery |
 | `src/update.rs` | pacchetti firmware, verifica SHA‑256, attivazione con ritorno automatico |
 | `src/term.rs` | terminale web |
 | `src/util.rs` | scrittura atomica dei file, lingua delle risposte (`tr!`) |
-| `web/` | `index.html`, `app.css`, `app.js` (senza framework), `composer.js`, `nuki.js`, `i18n.js` (traduzioni), `vendor/` xterm.js 6.0.0 |
+| `web/` | `index.html`, `app.css`, `app.js` (senza framework), `composer.js`, `nuki.js`, `webcam.js`, `i18n.js` (traduzioni), `vendor/` xterm.js 6.0.0 |
 | `deploy/` | `setup.sh` (installazione e passaggio da tab3), servizi OpenRC `wally-web.initd` e `wally-gui.initd`, regola udev della retroilluminazione |
 | `scripts/crea-pacchetto.sh` | compila app e pannello e crea il pacchetto firmware |
 
@@ -61,7 +63,7 @@ ai topic; «Salva sul tablet» scrive `layout.json` e l'app si aggiorna da sola.
 - **Topic cambiati**: se un dispositivo dichiara dati diversi da quando è stato scelto, il composer propone
   l'aggiornamento e non cambia nulla senza conferma.
 - **Ascolta topic**: per i dispositivi senza discovery, mostra i topic in transito per 6 s.
-- `src/main.rs` include `paths.rs`, `layout.rs`, `cameras.rs` e `discovery.rs` da `../gui/src`, e icone e font da `../gui/assets`.
+- `src/main.rs` include `paths.rs`, `layout.rs`, `cameras.rs`, `webcam.rs` e `discovery.rs` da `../gui/src`, e icone e font da `../gui/assets`.
 
 Prova sul PC: `WALLY_DATA=/cartella/di/prova wally-web` mette in quella cartella configurazione, dati,
 file temporanei e log, e ascolta solo su 127.0.0.1.

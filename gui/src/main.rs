@@ -14,6 +14,7 @@ mod ages;
 mod audio;
 mod camera;
 mod cameras;
+mod capture;
 mod config;
 mod decoder;
 mod ffmpeg;
@@ -21,6 +22,7 @@ mod h264;
 mod hud;
 mod layout;
 mod light;
+mod local;
 #[cfg(feature = "kms")]
 mod mfc;
 mod mqtt;
@@ -28,8 +30,11 @@ mod mqtt;
 mod offscreen;
 mod paths;
 mod radio;
+mod rtsp;
 mod screen;
+mod webcam;
 
+use camera::Source;
 use cameras::{Camera, Cameras};
 use layout::{Bind, Layout, Widget};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
@@ -70,7 +75,7 @@ struct State {
 struct View {
     id: String, // layout widget
     bind: Bind,
-    camera: Option<Camera>,
+    camera: Option<Source>,
     running: Option<(camera::Mode, camera::Stream)>,
     last: Option<i64>, // time of the last picture
 }
@@ -130,7 +135,7 @@ impl State {
 
     fn available(&self, w: &Widget) -> bool {
         let b = &w.bind;
-        if w.kind == "panel" || w.kind == "camera" || (w.kind == "button" && !["", "mqtt"].contains(&b.action.as_str())) {
+        if w.kind == "panel" || w.is_camera() || (w.kind == "button" && !["", "mqtt"].contains(&b.action.as_str())) {
             return true; // they do not depend on the broker
         }
         if !self.connected {
@@ -208,12 +213,13 @@ fn base_tile(w: &Widget, l: &Layout, size: (f32, f32), icons: &hud::Icons) -> Op
         "sensor" => "gauge",
         "climate" => "thermo",
         "camera" => "camera",
+        "tabletcam" => "tablet",
         _ => "",
     });
     let has_range = matches!((b.min, b.max), (Some(a), Some(z)) if z > a);
     Some(Tile {
         uid: w.id.as_str().into(),
-        kind: w.kind.as_str().into(),
+        kind: if w.is_camera() { "camera" } else { w.kind.as_str() }.into(),
         title: w.title.as_str().into(),
         icon: icons.get(icon),
         x: (cx + rect.x as f32 * cw + pad).round(),
@@ -403,9 +409,12 @@ fn change_volume(st: &mut State, up: bool) {
 fn rebuild_cameras(st: &mut State, rows: &VecModel<Cam>) {
     let mut old: Vec<(View, Cam)> = std::mem::take(&mut st.views).into_iter().zip(rows.iter()).collect();
     let mut new_rows = vec![];
-    for (w, t) in st.shown.iter_mut().filter(|(w, _)| w.kind == "camera") {
+    for (w, t) in st.shown.iter_mut().filter(|(w, _)| w.is_camera()) {
         t.cam = new_rows.len() as i32;
-        let camera = st.cameras.get(&w.bind.camera).cloned();
+        let camera = match w.kind.as_str() {
+            "tabletcam" => (!w.bind.camera.is_empty()).then(|| Source::Tablet(local::View { camera: w.bind.camera.clone(), rotation: w.bind.rotate.unwrap_or(0), mirror: w.bind.mirror })),
+            _ => st.cameras.get(&w.bind.camera).cloned().map(Source::Network),
+        };
         let same = old.iter().position(|(v, _)| v.id == w.id && v.camera == camera && v.bind.audio.is_empty() == w.bind.audio.is_empty());
         let (view, row) = match same.map(|i| old.swap_remove(i)) {
             Some((v, c)) => (View { bind: w.bind.clone(), ..v }, c),
@@ -491,25 +500,48 @@ fn png_rgb(width: u32, height: u32, rgb: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Picture of the tablet's own camera asked by the web panel with the file `webcam.request`
+/// ({"camera", "rotation", "mirror"}); same answers as `camera_test`.
+fn webcam_picture(request: String) {
+    std::thread::spawn(move || {
+        let v: serde_json::Value = serde_json::from_str(&request).unwrap_or_default();
+        let view = local::View { camera: v["camera"].as_str().unwrap_or("").into(), rotation: v["rotation"].as_u64().unwrap_or(0) as u32, mirror: v["mirror"] == true };
+        answer_test(local::snapshot(&view).map(|f| {
+            let info = serde_json::json!({ "width": f.width, "height": f.height });
+            (f, info)
+        }));
+    });
+}
+
 /// Camera test asked by the web panel with the file `cam.request` (the JSON definition): in
 /// a separate thread, it leaves `cam.png` and then `cam.json`, or `cam.error`.
 fn camera_test(request: String) {
     std::thread::spawn(move || {
         let res = serde_json::from_str::<Camera>(&request)
             .map_err(|_| "invalid request".to_string())
-            .and_then(|c| c.check().and_then(|_| camera::test(&c)))
-            .and_then(|(f, info)| {
-                let rgb: Vec<u8> = f.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
-                Ok((png_rgb(f.width, f.height, &rgb)?, info))
-            });
-        let res = match res {
-            Ok((png, info)) => write_atomic(&paths::run_dir(), "cam.png", &png).and_then(|_| write_atomic(&paths::run_dir(), "cam.json", info.to_string().as_bytes())),
-            Err(e) => write_atomic(&paths::run_dir(), "cam.error", e.as_bytes()),
-        };
-        if let Err(e) = res {
-            eprintln!("camera test: {e}");
-        }
+            .and_then(|c| c.check().and_then(|_| camera::test(&c)));
+        answer_test(res);
     });
+}
+
+fn answer_test(res: Result<(decoder::Frame, serde_json::Value), String>) {
+    let res = res.and_then(|(f, info)| {
+        let rgb: Vec<u8> = f.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        Ok((png_rgb(f.width, f.height, &rgb)?, info))
+    });
+    let res = match res {
+        Ok((png, info)) => write_atomic(&paths::run_dir(), "cam.png", &png).and_then(|_| write_atomic(&paths::run_dir(), "cam.json", info.to_string().as_bytes())),
+        Err(e) => write_atomic(&paths::run_dir(), "cam.error", e.as_bytes()),
+    };
+    if let Err(e) = res {
+        eprintln!("camera test: {e}");
+    }
+}
+
+/// File read by the «Webcam» page of the web panel: what the tablet has and what the webcam is doing.
+fn webcam_state(status: &rtsp::Status) -> String {
+    let cameras: Vec<_> = capture::list().iter().map(|c| serde_json::json!({ "id": c.id, "sensor": c.sensor, "sizes": c.sizes })).collect();
+    serde_json::json!({ "cameras": cameras, "microphone": audio::has_microphone(), "status": status }).to_string()
 }
 
 /// Writes a file so that readers never find it half written.
@@ -792,6 +824,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut config_seen: Option<Option<(SystemTime, u64)>> = None;
     let mut cameras_seen: Option<Option<(SystemTime, u64)>> = None;
     let mut layout_seen: Option<Option<(SystemTime, u64)>> = None;
+    let webcam_path = paths::webcam();
+    let mut webcam_seen: Option<Option<(SystemTime, u64)>> = None;
+    let webcam = rtsp::Control::start();
+    let mut webcam_written = String::new();
+    ui.set_webcam_icon(icons.get("camera"));
     let mut last_slow: Option<Instant> = None;
     let (mut light_read, mut light_ok) = (Instant::now(), false);
     let mut theme_key = None;
@@ -918,6 +955,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Err(e) => eprintln!("{e}"), // the previous list is kept
                 }
                 st.rebuild = true;
+            }
+            let seen = std::fs::metadata(&webcam_path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+            if webcam_seen != Some(seen) {
+                webcam_seen = Some(seen);
+                match std::fs::read_to_string(&webcam_path).map_err(|e| e.to_string()).and_then(|t| webcam::Webcam::parse(&t)) {
+                    Ok(w) => webcam.set(Some(w)),
+                    Err(_) if seen.is_none() => webcam.set(None),
+                    // unlike the others, wrong settings turn it off: it must not stay open by mistake
+                    Err(e) => {
+                        eprintln!("{e}");
+                        webcam.set(None);
+                    }
+                }
+            }
+            let status = webcam.status();
+            ui.set_webcam(status.active);
+            let text = webcam_state(&status);
+            if text != webcam_written {
+                match write_atomic(&paths::run_dir(), "webcam.json", text.as_bytes()) {
+                    Ok(()) => webcam_written = text,
+                    Err(e) => eprintln!("webcam.json: {e}"),
+                }
+            }
+            let request = paths::run_dir().join("webcam.request");
+            if let Ok(text) = std::fs::read_to_string(&request) {
+                let _ = std::fs::remove_file(&request);
+                webcam_picture(text);
             }
             // new tablet: the notice follows the address (cable first, then Wi-Fi)
             if !configured && st.layout.is_none() {

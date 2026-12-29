@@ -49,6 +49,8 @@ spegnimento automatico dello schermo.
 - [ ] **GPU**: a riposo usa più CPU (1,85% contro 1,50%) e più RAM (55 MB contro 11 MB) del disegno software, perché FemtoVG ridisegna tutto lo schermo a ogni cambiamento.
   - Ridurre i ridisegni: aggiornare il modello solo quando cambia un valore visibile nella scheda attiva.
   - Rallentare l'orologio quando lo schermo è spento.
+- [ ] **MT-101: solo 6 disegni al secondo** con un video in un riquadro (qualunque telecamera). La GPU va a 100 MHz: valutare
+  nel kernel una frequenza più alta, controllando la tensione.
 - [ ] **Misurare scorrimento e animazioni** in entrambi i renderer (fotogrammi al secondo) per confermare il vantaggio della GPU.
 - [ ] **Schermo spento**: non ridisegnare finché c'è il velo nero.
 

@@ -1,6 +1,6 @@
 [package]
 name = "wally-web"
-version = "0.7.4"
+version = "0.8.0"
 edition = "2024"
 description = "Web panel to configure and update the Wally wall tablets (postmarketOS)"
 

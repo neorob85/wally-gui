@@ -552,6 +552,7 @@ pub async fn backup() -> axum::response::Response {
         "timezone": current_timezone(),
         "gui_config": std::fs::read_to_string(paths::gui_config()).ok(),
         "gui_cameras": std::fs::read_to_string(paths::cameras()).ok(),
+        "webcam": std::fs::read_to_string(paths::webcam()).ok(),
         "gui_layout": std::fs::read_to_string(paths::layout()).ok(),
         "web_config": std::fs::read_to_string(paths::web_config()).ok(),
         "authorized_keys": std::fs::read_to_string(AUTH_KEYS).ok(),
@@ -589,6 +590,10 @@ pub async fn restore(Json(doc): Json<Value>) -> ApiResult {
     if let Some(c) = doc.get("gui_cameras").and_then(|v| v.as_str()) {
         crate::cameras_api::write(&crate::cameras::Cameras::parse(c).map_err(ApiError::bad)?)?;
         done.push(tr!("cameras", "telecamere"));
+    }
+    if let Some(c) = doc.get("webcam").and_then(|v| v.as_str()) {
+        crate::webcam_api::write(&crate::webcam::Webcam::parse(c).map_err(ApiError::bad)?)?;
+        done.push("webcam".into());
     }
     if let Some(c) = doc.get("gui_layout").and_then(|v| v.as_str()) {
         crate::composer::write_layout(c)?;

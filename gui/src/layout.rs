@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const VERSION: u32 = 1;
 
 /// Available widget kinds.
-pub const KINDS: &[&str] = &["panel", "button", "switch", "sensor", "climate", "lock", "camera"];
+pub const KINDS: &[&str] = &["panel", "button", "switch", "sensor", "climate", "lock", "camera", "tabletcam"];
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Layout {
@@ -201,7 +201,7 @@ pub struct Bind {
     pub step: Option<f64>,
 
     // camera
-    /// identifier in cameras.json
+    /// identifier in cameras.json; for the tablet's own camera (`tabletcam`): "front" or "rear"
     #[serde(skip_serializing_if = "String::is_empty")]
     pub camera: String,
     /// in the tile: seconds between one picture and the next; missing = live video
@@ -216,9 +216,19 @@ pub struct Bind {
     /// in full screen: seconds the screen stays on without touches
     #[serde(skip_serializing_if = "Option::is_none")]
     pub awake: Option<u32>,
+    /// tablet's own camera: clockwise degrees (0, 90, 180, 270) and mirrored picture
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotate: Option<u32>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mirror: bool,
 }
 
 impl Widget {
+    /// Shows a camera, of the network or of the tablet.
+    pub fn is_camera(&self) -> bool {
+        self.kind == "camera" || self.kind == "tabletcam"
+    }
+
     /// Buttons of a lock, in order: action and text.
     pub fn lock_buttons(&self) -> Vec<(&str, &str)> {
         [("open", "Open"), ("unlock", "Unlock"), ("lock", "Lock")]
@@ -316,6 +326,12 @@ impl Layout {
                 if !["", "full", "always"].contains(&w.bind.audio.as_str()) || w.bind.volume.is_some_and(|v| v > 100) {
                     return Err(format!("{who}: invalid audio settings"));
                 }
+                if w.bind.rotate.is_some_and(|r| ![0, 90, 180, 270].contains(&r)) {
+                    return Err(format!("{who}: the rotation can be 0, 90, 180 or 270"));
+                }
+                if w.kind == "tabletcam" && !["", "front", "rear"].contains(&w.bind.camera.as_str()) {
+                    return Err(format!("{who}: unknown camera of the tablet"));
+                }
                 for t in w.bind.read_topics().into_iter().chain(w.bind.write_topics()) {
                     // with + and # the widget would receive the data of other devices
                     if t.contains(['+', '#', '\0']) {
@@ -393,6 +409,9 @@ mod tests {
         assert!(layout(r#"{"id":"a","type":"switch","land":{"x":46,"y":0,"w":4,"h":3}}"#).is_err());
         assert!(layout(r#"{"id":"a","type":"switch","land":{"x":4294967295,"y":0,"w":4,"h":3}}"#).is_err());
         assert!(layout(r#"{"id":"a","type":"boh"}"#).is_err());
+        assert!(layout(r#"{"id":"a","type":"tabletcam","bind":{"camera":"front","rotate":90}}"#).is_ok());
+        assert!(layout(r#"{"id":"a","type":"tabletcam","bind":{"camera":"front","rotate":45}}"#).is_err());
+        assert!(layout(r#"{"id":"a","type":"tabletcam","bind":{"camera":"cam1"}}"#).is_err());
         assert!(layout(r##"{"id":"a","type":"sensor","bind":{"state_topic":"casa/#"}}"##).is_err());
         assert!(layout(r#"{"id":"a","type":"panel"},{"id":"a","type":"panel"}"#).is_err());
     }

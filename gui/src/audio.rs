@@ -1,4 +1,4 @@
-//! Audio output straight to the kernel (ALSA), without libraries: a card with an S16 stereo output is enough.
+//! Audio output and microphone straight to the kernel (ALSA), without libraries: a card with S16 stereo is enough.
 //!
 //! The speaker controls are set by reading the UCM profile of the system
 //! (`/usr/share/alsa/ucm2/conf.d/<card>/HiFi.conf`), as `alsaucm` would do.
@@ -22,7 +22,7 @@ struct HwParams {
     rmask: u32, cmask: u32, info: u32, msbits: u32, rate_num: u32, rate_den: u32, fifo_size: usize, reserved: [u8; 64],
 }
 #[repr(C)] #[derive(Clone, Copy)]
-struct Xferi { result: isize, buf: *const i16, frames: usize }
+struct Xferi { result: isize, buf: *mut i16, frames: usize }
 #[repr(C)] #[derive(Clone, Copy)]
 struct ElemId { numid: u32, iface: i32, device: u32, subdevice: u32, name: [u8; 44], index: u32 }
 #[repr(C)] #[derive(Clone, Copy)]
@@ -40,9 +40,9 @@ fn ioctl<T>(f: &File, req: u32, arg: *mut T) -> io::Result<()> {
     if unsafe { libc::ioctl(f.as_raw_fd(), req as _, arg) } < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
-/// First card with an audio output: (card number, output device).
-fn card() -> Option<(String, String)> {
-    let mut v: Vec<String> = std::fs::read_dir("/dev/snd").ok()?.flatten().map(|d| d.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("pcmC") && n.ends_with('p')).collect();
+/// First card with an audio output ('p') or input ('c'): (card number, device).
+fn card(way: char) -> Option<(String, String)> {
+    let mut v: Vec<String> = std::fs::read_dir("/dev/snd").ok()?.flatten().map(|d| d.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("pcmC") && n.ends_with(way)).collect();
     v.sort();
     let pcm = v.into_iter().next()?;
     let n = pcm.strip_prefix("pcmC")?.split('D').next()?.to_string();
@@ -126,7 +126,7 @@ fn set_control(ctl: &File, name: &str, value: &str) -> io::Result<()> {
 /// For diagnosis: values asked by the profile and actual values.
 #[allow(dead_code)]
 pub fn dump_mixer() {
-    let Some((card, _)) = card() else { return };
+    let Some((card, _)) = card('p') else { return };
     let id = std::fs::read_to_string(format!("/proc/asound/card{card}/id")).unwrap_or_default();
     let conf = std::fs::read_to_string(format!("/usr/share/alsa/ucm2/conf.d/{}/HiFi.conf", id.trim())).unwrap_or_default();
     let ctl = File::options().read(true).write(true).open(format!("/dev/snd/controlC{card}")).unwrap();
@@ -151,7 +151,7 @@ fn elem_id(name: &str) -> ElemId {
 fn open_pcm(path: &str) -> Result<File, String> {
     // O_NONBLOCK: if the output is busy we must know at once, without waiting. The kernel
     // keeps this mode for writing too, where EAGAIN means «buffer full».
-    let f = File::options().read(true).write(true).custom_flags(libc::O_NONBLOCK).open(path).map_err(|e| format!("audio output: {e}"))?;
+    let f = File::options().read(true).write(true).custom_flags(libc::O_NONBLOCK).open(path).map_err(|e| e.to_string())?;
     // SAFETY: only integers
     let mut p: HwParams = unsafe { std::mem::zeroed() };
     p.masks = [[u32::MAX; 8]; 3];
@@ -176,9 +176,9 @@ pub struct Player { tx: SyncSender<Vec<i16>> }
 
 impl Player {
     pub fn start() -> Result<Player, String> {
-        let (n, path) = card().ok_or("no audio output")?;
+        let (n, path) = card('p').ok_or("no audio output")?;
         setup_mixer(&n)?;
-        let pcm = open_pcm(&path)?;
+        let pcm = open_pcm(&path).map_err(|e| format!("audio output: {e}"))?;
         // Short queue: if the camera sends more audio than is played, it is dropped instead of
         // building up delay compared to the video.
         let (tx, rx) = sync_channel::<Vec<i16>>(8);
@@ -192,7 +192,7 @@ impl Player {
                     let mut done = 0;
                     let mut progress = Instant::now();
                     while done < buf.len() / 2 {
-                        let mut x = Xferi { result: 0, buf: buf[done * 2..].as_ptr(), frames: buf.len() / 2 - done };
+                        let mut x = Xferi { result: 0, buf: buf[done * 2..].as_ptr() as *mut i16, frames: buf.len() / 2 - done };
                         match ioctl(&pcm, code::<Xferi>(1, b'A', 0x50), &mut x) {
                             Ok(()) if x.result > 0 => {
                                 done += x.result as usize;
@@ -222,6 +222,40 @@ impl Player {
     /// `false` if the audio thread has ended.
     pub fn play(&self, samples: Vec<i16>) -> bool {
         !matches!(self.tx.try_send(samples), Err(std::sync::mpsc::TrySendError::Disconnected(_)))
+    }
+}
+
+/// True if the tablet has a microphone input.
+pub fn has_microphone() -> bool {
+    card('c').is_some()
+}
+
+/// Microphone: 48 kHz, mono (the left channel). The levels of the chip are set by the system.
+pub struct Recorder { pcm: File, buf: Vec<i16> }
+
+impl Recorder {
+    pub fn open() -> Result<Recorder, String> {
+        let (_, path) = card('c').ok_or("no microphone")?;
+        Ok(Recorder { pcm: open_pcm(&path).map_err(|e| format!("microphone: {e}"))?, buf: vec![0; 2048 * 2] })
+    }
+
+    /// Waits for the next samples (at most 1 s) and adds them to `out`.
+    pub fn read(&mut self, out: &mut Vec<i16>) -> Result<(), String> {
+        let start = Instant::now();
+        loop {
+            let mut x = Xferi { result: 0, buf: self.buf.as_mut_ptr(), frames: self.buf.len() / 2 };
+            match ioctl(&self.pcm, code::<Xferi>(2, b'A', 0x51), &mut x) {
+                Ok(()) if x.result > 0 => {
+                    out.extend(self.buf[..x.result as usize * 2].chunks_exact(2).map(|c| c[0]));
+                    return Ok(());
+                }
+                Ok(()) => return Err("microphone stopped".into()),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock && start.elapsed() < Duration::from_secs(1) => std::thread::sleep(Duration::from_millis(8)),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Err("the microphone sends nothing".into()),
+                Err(e) => return Err(format!("microphone: {e}")),
+            }
+        }
     }
 }
 

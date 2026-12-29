@@ -62,6 +62,21 @@ impl Drop for Decoder {
     }
 }
 
+/// One row from YUV (BT.601, reduced range 16–235) to RGBA, with integers.
+pub(crate) fn yuv_row(y: &[u8], uv: &[u8], out: &mut [u8]) {
+    for ((y, c), o) in y.chunks(2).zip(uv.chunks_exact(2)).zip(out.chunks_mut(8)) {
+        let (u, v) = (c[0] as i32 - 128, c[1] as i32 - 128);
+        let (r, g, b) = (102 * v + 32, -25 * u - 52 * v + 32, 129 * u + 32);
+        for (y, o) in y.iter().zip(o.chunks_exact_mut(4)) {
+            let l = 75 * (*y as i32 - 16);
+            o[0] = ((l + r) >> 6).clamp(0, 255) as u8;
+            o[1] = ((l + g) >> 6).clamp(0, 255) as u8;
+            o[2] = ((l + b) >> 6).clamp(0, 255) as u8;
+            o[3] = 255;
+        }
+    }
+}
+
 /// A PAM picture: lines «NAME value» up to ENDHDR, then the RGBA pixels. `None` = end or error.
 fn read_pam(r: &mut impl BufRead) -> Option<Frame> {
     let (mut width, mut height) = (0u32, 0u32);

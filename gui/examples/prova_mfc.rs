@@ -4,6 +4,9 @@
 #[path = "../src/mfc.rs"]
 #[allow(dead_code)]
 mod mfc;
+#[path = "../src/ffmpeg.rs"]
+#[allow(dead_code)]
+mod ffmpeg;
 #[path = "../src/h264.rs"]
 #[allow(dead_code)]
 mod h264;

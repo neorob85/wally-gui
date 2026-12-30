@@ -1,5 +1,5 @@
-//! Hardware decoder test: prova_mfc video.h264 [fps [all.rgba]]   (fps 0 = as fast as possible)
-//! Prints times and CPU and saves the 50th picture in /tmp/prova_mfc.ppm; with the third argument
+//! Hardware decoder test: mfc_test video.h264 [fps [all.rgba]]   (fps 0 = as fast as possible)
+//! Prints times and CPU and saves the 50th picture in /tmp/mfc_test.ppm; with the third argument
 //! it writes all the pictures (RGBA, one after the other) to compare them with another decoder.
 #[path = "../src/mfc.rs"]
 #[allow(dead_code)]
@@ -57,7 +57,7 @@ fn main() {
             if n == 50 {
                 let mut o = format!("P6 {} {} 255\n", img.width, img.height).into_bytes();
                 o.extend(img.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]));
-                std::fs::write("/tmp/prova_mfc.ppm", o).unwrap();
+                std::fs::write("/tmp/mfc_test.ppm", o).unwrap();
             }
             if fps > 0.0 { break; }
         }

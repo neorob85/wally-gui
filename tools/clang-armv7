@@ -3,5 +3,5 @@
 # The sysroot is ../sysroot relative to this file, or the one given in WALL_SYSROOT.
 D=$(cd "$(dirname "$0")/.." && pwd)
 S=${WALL_SYSROOT:-$D/sysroot}
-[ -d "$S/usr/lib" ] || { echo "sysroot missing in $S: run strumenti/prepara-sysroot.sh" >&2; exit 1; }
+[ -d "$S/usr/lib" ] || { echo "sysroot missing in $S: run tools/prepare-sysroot.sh" >&2; exit 1; }
 exec clang --target=armv7-alpine-linux-musleabihf --sysroot="$S" -fuse-ld=lld "$@"

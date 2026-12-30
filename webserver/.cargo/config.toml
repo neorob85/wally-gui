@@ -1,17 +1,17 @@
 # Cross-compilation for the tablets (armv7, musl, Alpine/postmarketOS v26.12).
 # The tablet libraries are in the wall-gui sysroot (../sysroot, made by
-# ../strumenti/prepara-sysroot.sh); clang and pkg-config go through two small scripts
-# in ../strumenti that find it by themselves, so the folder can be moved anywhere.
+# ../tools/prepare-sysroot.sh); clang and pkg-config go through two small scripts
+# in ../tools that find it by themselves, so the folder can be moved anywhere.
 [build]
 target = "armv7-unknown-linux-musleabihf"
 
 [target.armv7-unknown-linux-musleabihf]
-linker = "../strumenti/clang-armv7"
+linker = "../tools/clang-armv7"
 rustflags = [
   "-C", "target-feature=-crt-static",            # link the system's dynamic libraries (musl)
 ]
 
 [env]
 PKG_CONFIG_ALLOW_CROSS = "1"
-PKG_CONFIG_armv7_unknown_linux_musleabihf = { value = "../strumenti/pkg-config-armv7", relative = true }
-CC_armv7_unknown_linux_musleabihf = { value = "../strumenti/clang-armv7", relative = true }
+PKG_CONFIG_armv7_unknown_linux_musleabihf = { value = "../tools/pkg-config-armv7", relative = true }
+CC_armv7_unknown_linux_musleabihf = { value = "../tools/clang-armv7", relative = true }

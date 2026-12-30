@@ -1,4 +1,4 @@
-//! Where the delay of live video comes from: prova_ritardo cameras.json [seconds] [order|level]
+//! Where the delay of live video comes from: delay_test cameras.json [seconds] [order|level]
 //! For the first camera it measures, every second:
 //! - how many frames the decoder keeps pending (sent minus received);
 //! - how late they arrive compared to the most punctual one (queues in the network or in the camera);

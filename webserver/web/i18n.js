@@ -275,7 +275,7 @@ const DICT = {
     "Lock": "Serratura",
     "Logs": "Registri",
     "Look": "Aspetto",
-    "Made on the PC with: webserver/scripts/crea-pacchetto.sh": "Si crea sul PC con: webserver/scripts/crea-pacchetto.sh",
+    "Made on the PC with: webserver/scripts/make-package.sh": "Si crea sul PC con: webserver/scripts/make-package.sh",
     "Maintenance": "Manutenzione",
     "Manual date and time": "Data e ora manuali",
     "Manual update": "Aggiornamento manuale",

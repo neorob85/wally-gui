@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the Wally firmware package (display app + web panel).
 #
-#   scripts/crea-pacchetto.sh [version]
+#   scripts/make-package.sh [version]
 #
 # Without an argument it uses the version in webserver/Cargo.toml.
 # Result in ../dist/:

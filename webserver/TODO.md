@@ -1,31 +1,31 @@
-# wally-web — cose da fare
+# wally-web — to do
 
-Stato al 21/12/2026: firmware **0.2.5**. Il pannello è completo e collaudato, quindi restano soprattutto rifiniture.
+Status on 21/12/2026: firmware **0.2.5**. The panel is complete and tested, so what is left is mostly polishing.
 
-## Da sistemare
+## To fix
 
-- [ ] **Timeout degli aggiornamenti dal server**: le richieste HTTP (`ureq` in `src/update.rs`) non hanno un timeout. Se il server accetta la connessione ma non risponde, il controllo resta appeso e la pagina mostra "Attendere…" a lungo. Aggiungere un timeout, per esempio 15 s per il manifest e 5 minuti per il pacchetto.
-- [ ] **Ora di sistema**: la sincronizzazione NTP è disattivata. Attivarla dalla pagina *Data e ora*, o di default, altrimenti l'orologio deriva.
+- [ ] **Timeout of server updates**: the HTTP requests (`ureq` in `src/update.rs`) have no timeout. If the server accepts the connection but does not answer, the check hangs and the page shows "Please wait…" for a long time. Add a timeout, for example 15 s for the manifest and 5 minutes for the package.
+- [ ] **System time**: NTP synchronisation is off. Turn it on from the *Date and time* page, or by default, otherwise the clock drifts.
 
-## Miglioramenti possibili
+## Possible improvements
 
-- [ ] **Firma dei pacchetti** con Ed25519 (vedi `docker/server-aggiornamenti.md`, sezione Sicurezza): chiave pubblica nel firmware, campo `signature` nel manifest.
-- [ ] **Identificazione verso il server**: header `X-Wally-Device: <nome>/<versione>` nelle richieste di aggiornamento, utile per il registro dei dispositivi sul server.
-- [ ] **Login facoltativo**: oggi non c'è, per scelta, perché la rete è isolata. Se il tablet dovesse finire su una rete condivisa, aggiungere una password (almeno per terminale, servizi e aggiornamenti).
+- [ ] **Package signing** with Ed25519 (see `docker/server-aggiornamenti.md`, Security section): public key in the firmware, `signature` field in the manifest.
+- [ ] **Identification to the server**: `X-Wally-Device: <name>/<version>` header in the update requests, useful for the device register on the server.
+- [ ] **Optional login**: today there is none, on purpose, because the network is isolated. If the tablet ended up on a shared network, add a password (at least for terminal, services and updates).
 - [ ] **Wi‑Fi**:
-  - reti nascoste (connessione indicando il nome a mano);
-  - reti 802.1X (aziendali), oggi non gestite;
-  - nomi di rete con due spazi consecutivi, che vengono letti male dall'output di `iwctl`.
-- [ ] **Backup**: le password degli utenti non sono incluse, ed è voluto. Valutare se aggiungere al backup anche `/etc/iwd/main.conf` e la regola udev del MAC (`/etc/udev/rules.d/70-wlan0-mac.rules`).
-- [ ] **Pagina Schermo**: aggiornare lo stato "accesa/spenta" della retroilluminazione in tempo reale, senza ricaricare la pagina.
+  - hidden networks (connecting by typing the name);
+  - 802.1X (enterprise) networks, not handled today;
+  - network names with two consecutive spaces, which are read wrongly from the output of `iwctl`.
+- [ ] **Backup**: user passwords are not included, on purpose. Consider adding to the backup also `/etc/iwd/main.conf` and the udev rule of the MAC address (`/etc/udev/rules.d/70-wlan0-mac.rules`).
+- [ ] **Screen page**: update the "on/off" state of the backlight in real time, without reloading the page.
 
-## Documentazione
+## Documentation
 
-- [ ] Pagina sulla **wiki** per il pannello web e l'app grafica, senza toccare le pagine Hardware ed eMMC.
+- [ ] **Wiki** page for the web panel and the display app, without touching the Hardware and eMMC pages.
 
-## Dalla 0.6.0 (Wally)
+## Since 0.6.0 (Wally)
 
-- [ ] **Provare il passaggio da tab3 su un tablet vero** (0.5.x → 0.6.0): aggiornamento, `setup.sh --migrate` dopo 90 s, ritorno a tab3 se fallisce.
-- [ ] **Pulizia dei file tab3** rimasti dopo il passaggio (`/etc/tab3`, `/home/user/.config/tab3-gui`, `/home/user/.cache/tab3-gui`, `/opt/tab3`, `/etc/init.d/tab3-*`): oggi a mano.
-- [ ] **Pacchetti senza le copie tab3-gui e tab3-web** (`TAB3_COPIES=0`) quando nessun tablet usa più la 0.5.x; poi togliere il modo "legacy" da `gui/src/paths.rs`.
-- [ ] **Altre lingue**: aggiungere la lingua a `LANGS` e a `DICT` in `web/i18n.js` e alla macro `tr!` in `src/util.rs`.
+- [ ] **Try the transition from tab3 on a real tablet** (0.5.x → 0.6.0): update, `setup.sh --migrate` after 90 s, return to tab3 if it fails.
+- [ ] **Clean-up of the tab3 files** left after the transition (`/etc/tab3`, `/home/user/.config/tab3-gui`, `/home/user/.cache/tab3-gui`, `/opt/tab3`, `/etc/init.d/tab3-*`): by hand today.
+- [ ] **Packages without the tab3-gui and tab3-web copies** (`TAB3_COPIES=0`) when no tablet uses 0.5.x any more; then remove the "legacy" mode from `gui/src/paths.rs`.
+- [ ] **Other languages**: add the language to `LANGS` and `DICT` in `web/i18n.js` and to the `tr!` macro in `src/util.rs`.

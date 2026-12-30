@@ -850,7 +850,7 @@ async function pageUpdate(root) {
   }
   const manual = card({ title: t("Manual update"), iconName: "upload", sub: t("Upload a package prepared on the PC") }, drop, fileIn, prog,
     h("details.more.mt", h("summary", t("Package format")),
-      h("pre", "wally-0.6.0.tar.gz\n├── manifest.json   {\"version\":\"0.6.0\",\"files\":{\"wally-gui\":\"<sha256>\",\"wally-web\":\"<sha256>\",…}}\n├── wally-gui, wally-web\n└── setup.sh, wally-gui.initd, wally-web.initd, 71-backlight.rules\n\n" + t("Made on the PC with: webserver/scripts/crea-pacchetto.sh"))));
+      h("pre", "wally-0.6.0.tar.gz\n├── manifest.json   {\"version\":\"0.6.0\",\"files\":{\"wally-gui\":\"<sha256>\",\"wally-web\":\"<sha256>\",…}}\n├── wally-gui, wally-web\n└── setup.sh, wally-gui.initd, wally-web.initd, 71-backlight.rules\n\n" + t("Made on the PC with: webserver/scripts/make-package.sh"))));
 
   // --- automatic
   const fServer = input({ value: s.update_server, placeholder: "xxx.xxx.xxx.xxx" });

@@ -1,4 +1,4 @@
-//! Speaker test: prova_audio [seconds] [volume 0-100] [frequency Hz]
+//! Speaker test: audio_test [seconds] [volume 0-100] [frequency Hz]
 #[path = "../src/audio.rs"]
 #[allow(dead_code)]
 mod audio;

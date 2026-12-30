@@ -1,62 +1,62 @@
-# wally-gui — cose da fare
+# wally-gui — to do
 
-Stato al 23/12/2026: firmware **0.5.0** (schermate HUD dal composer, telecamere), installato sul tablet.
-Prima, al 21/12/2026: firmware **0.2.5**. GPU attiva, schermo ruotato di 90° con touch calibrato, schede,
-spegnimento automatico dello schermo.
+Status on 23/12/2026: firmware **0.5.0** (HUD screens from the composer, cameras), installed on the tablet.
+Before, on 21/12/2026: firmware **0.2.5**. GPU on, screen rotated by 90° with calibrated touch, tabs,
+automatic screen power-off.
 
-## Dalla 0.3.0
+## Since 0.3.0
 
-- [x] Prova sul tablet: aspetto e fluidità con la GPU, screenshot con schermo ruotato, CPU e RAM.
-- [ ] Nuovi elementi del composer: luci (con luminosità), tapparelle, cronotermostato.
-- [x] (0.4.x) Telecamere RTSP con audio, dal vivo o a intervalli.
-- [x] (0.5.0) Telecamere configurate con ONVIF.
-- [ ] Telecamere: prova con la Reolink RLC-840A vera, giudizio sull'audio, vista verticale.
-- [ ] Tablet a 64 bit: seconda compilazione e pacchetti di aggiornamento distinti per architettura.
+- [x] Test on the tablet: look and smoothness with the GPU, screenshots with rotated screen, CPU and RAM.
+- [ ] New composer elements: lights (with brightness), shutters, programmable thermostat.
+- [x] (0.4.x) RTSP cameras with audio, live or at intervals.
+- [x] (0.5.0) Cameras set up with ONVIF.
+- [ ] Cameras: test with the real Reolink RLC-840A, judge the audio, portrait view.
+- [ ] 64-bit tablets: second build and separate update packages per architecture.
 
-## Priorità alta
+## High priority
 
-- [ ] **Video da Neolink.NET**
-  - Stream RTSP (substream) mostrato in una scheda o a schermo intero.
-  - Decodifica hardware con il codec MFC dell'Exynos (`s5p-mfc-dec`, `/dev/video2`), via GStreamer (`v4l2h264dec`) o FFmpeg. Fotogrammi passati alla GPU come texture.
-  - Da verificare: quale stream offre Neolink.NET, risoluzione e codec del substream, latenza.
-- [ ] **Riproduzione degli eventi** di Neolink.NET (`/api/events/{id}/preview`): elenco degli eventi e riproduzione della clip.
-- [x] (0.3.0) **Impaginazione orizzontale**: lo schermo ora è ruotato di 90° (1280×800), ma l'interfaccia è pensata in verticale.
-  - Fancoil e interruttori su due colonne, schede più compatte.
-  - Scegliere l'impaginazione in base alla larghezza della finestra.
+- [ ] **Video from Neolink.NET**
+  - RTSP stream (substream) shown in a tab or full screen.
+  - Hardware decoding with the Exynos MFC codec (`s5p-mfc-dec`, `/dev/video2`), through GStreamer (`v4l2h264dec`) or FFmpeg. Frames passed to the GPU as textures.
+  - To check: which stream Neolink.NET offers, resolution and codec of the substream, latency.
+- [ ] **Playback of the events** of Neolink.NET (`/api/events/{id}/preview`): list of events and playback of the clip.
+- [x] (0.3.0) **Landscape layout**: the screen is now rotated by 90° (1280×800), but the interface was designed for portrait.
+  - Fan coils and switches in two columns, more compact tabs.
+  - Choose the layout from the width of the window.
 
 ## Home Assistant / MQTT
 
-- [ ] **Modi dei fancoil**: i dispositivi non dichiarano `modes` né `fan_modes`, quindi si usano i valori predefiniti di Home Assistant (auto/off/cool/heat/dry/fan_only e auto/low/medium/high). Verificare quali accettano davvero gli Aermec e, se serve, sovrascriverli da configurazione.
-- [ ] **Componenti non ancora gestiti**: `binary_sensor`, `light`, `cover`, `fan`, `number`, `select`, `text`. Oggi non ce ne sono sul broker, ma arriveranno con nuovi dispositivi.
-- [ ] **Template**: `value_template` e `command_template` (Jinja) vengono ignorati. Oggi nessun dispositivo li usa, a parte i `tag`. Valutare un supporto minimo, per esempio `{{ value_json.x }}`.
-- [ ] **Disponibilità multipla** (`availability: [...]`, `availability_mode`): oggi si legge solo `availability_topic`.
-- [ ] **Aggiornamento ottimistico** anche per interruttori e modi (oggi solo per la temperatura dei fancoil), con ritorno indietro se il dispositivo non conferma.
-- [ ] **Area con errore di battitura**: il Sonoff dichiara `Interraato` invece di `Interrato`, e così nasce una scheda in più. Correggerlo sul dispositivo, oppure aggiungere in configurazione una mappa per rinominare le aree.
-- [ ] **Eventi Frigate** (`frigate/reolink/...`): avviso a schermo per persona o auto rilevata, con istantanea. L'istantanea è già su MQTT: `frigate/reolink/person/snapshot`.
-- [ ] **Il tablet come dispositivo di Home Assistant**: pubblicare con la discovery batteria, stato dello schermo, luminosità e versione del firmware, più un comando per accendere o spegnere lo schermo.
+- [ ] **Fan coil modes**: the devices declare neither `modes` nor `fan_modes`, so the Home Assistant defaults are used (auto/off/cool/heat/dry/fan_only and auto/low/medium/high). Check which ones the Aermec units really accept and, if needed, override them from the configuration.
+- [ ] **Components not handled yet**: `binary_sensor`, `light`, `cover`, `fan`, `number`, `select`, `text`. There are none on the broker today, but they will come with new devices.
+- [ ] **Templates**: `value_template` and `command_template` (Jinja) are ignored. Today no device uses them, apart from the `tag`s. Consider minimal support, for example `{{ value_json.x }}`.
+- [ ] **Multiple availability** (`availability: [...]`, `availability_mode`): today only `availability_topic` is read.
+- [ ] **Optimistic update** also for switches and modes (today only for the fan coil temperature), rolling back if the device does not confirm.
+- [ ] **Area with a typo**: the Sonoff declares `Interraato` instead of `Interrato`, and so an extra tab appears. Fix it on the device, or add to the configuration a map for renaming areas.
+- [ ] **Frigate events** (`frigate/reolink/...`): on-screen notice for a detected person or car, with snapshot. The snapshot is already on MQTT: `frigate/reolink/person/snapshot`.
+- [ ] **The tablet as a Home Assistant device**: publish with discovery battery, screen state, brightness and firmware version, plus a command to turn the screen on or off.
 
-## Schermo e touch
+## Screen and touch
 
-- [ ] **Primo tocco dopo l'avvio**: la calibrazione del touch viene applicata insieme al primo evento di libinput, quindi quel primo tocco può finire nel punto sbagliato.
-  - Di solito non si nota, perché il primo tocco serve a riaccendere lo schermo.
-  - Soluzione definitiva: impostare la calibrazione prima che arrivi qualsiasi evento.
-- [x] (0.5.7: a schermo spento il pannello non tocca più la retroilluminazione) **Riaccensione dal pannello web**: se dal pannello si cambia la luminosità mentre lo schermo è spento, la retroilluminazione si riaccende ma l'app crede che sia ancora spento, e il velo nero resta finché non si tocca lo schermo.
-- [x] (0.5.7) **Luminosità automatica** con il sensore di luce `cm3323` (IIO), con un minimo e un massimo configurabili.
-- [ ] **Avviso `Could not open /dev/tty0`** nel log: innocuo, perché la console la spegne il servizio. Valutare se dare all'utente l'accesso a `tty0` o silenziarlo.
+- [ ] **First touch after start-up**: the touch calibration is applied together with the first libinput event, so that first touch may land in the wrong place.
+  - Usually it goes unnoticed, because the first touch wakes the screen up.
+  - Final solution: set the calibration before any event arrives.
+- [x] (0.5.7: with the screen off the panel no longer touches the backlight) **Wake-up from the web panel**: if the brightness is changed from the panel while the screen is off, the backlight comes back on but the app thinks it is still off, and the black veil stays until the screen is touched.
+- [x] (0.5.7) **Automatic brightness** with the `cm3323` light sensor (IIO), with a configurable minimum and maximum.
+- [ ] **`Could not open /dev/tty0` warning** in the log: harmless, because the service turns the console off. Consider giving the user access to `tty0` or silencing it.
 
-## Prestazioni
+## Performance
 
-- [ ] **GPU**: a riposo usa più CPU (1,85% contro 1,50%) e più RAM (55 MB contro 11 MB) del disegno software, perché FemtoVG ridisegna tutto lo schermo a ogni cambiamento.
-  - Ridurre i ridisegni: aggiornare il modello solo quando cambia un valore visibile nella scheda attiva.
-  - Rallentare l'orologio quando lo schermo è spento.
-- [ ] **MT-101: solo 6 disegni al secondo** con un video in un riquadro (qualunque telecamera). La GPU va a 100 MHz: valutare
-  nel kernel una frequenza più alta, controllando la tensione.
-- [ ] **Misurare scorrimento e animazioni** in entrambi i renderer (fotogrammi al secondo) per confermare il vantaggio della GPU.
-- [ ] **Schermo spento**: non ridisegnare finché c'è il velo nero.
+- [ ] **GPU**: at rest it uses more CPU (1.85% against 1.50%) and more RAM (55 MB against 11 MB) than software drawing, because FemtoVG redraws the whole screen at every change.
+  - Reduce redraws: update the model only when a value visible in the active tab changes.
+  - Slow down the clock when the screen is off.
+- [ ] **MT-101: only 6 frames per second** with a video in a tile (any camera). The GPU runs at 100 MHz: consider
+  a higher frequency in the kernel, checking the voltage.
+- [ ] **Measure scrolling and animations** with both renderers (frames per second) to confirm the advantage of the GPU.
+- [ ] **Screen off**: do not redraw while the black veil is on.
 
-## Codice
+## Code
 
-- [x] (0.3.0) Togliere gli avvisi del compilatore: campi mai letti `Kind::Switch::state_off` e `Entity::payload_available`.
-- [x] (0.3.0) La feature `desktop` (finestra sul PC con winit) non è mai stata provata.
-- [x] (0.3.0) I test della discovery si eseguono solo sul tablet, perché Slint senza backend non compila sul PC. Spostare il parser in un crate separato, testabile sul PC.
-- [ ] La funzione `unstable-libinput-09` di Slint può cambiare nelle prossime versioni: ricontrollarla quando si aggiorna Slint.
+- [x] (0.3.0) Remove the compiler warnings: never-read fields `Kind::Switch::state_off` and `Entity::payload_available`.
+- [x] (0.3.0) The `desktop` feature (window on the PC with winit) was never tried.
+- [x] (0.3.0) The discovery tests run only on the tablet, because Slint without a backend does not build on the PC. Move the parser to a separate crate, testable on the PC.
+- [ ] Slint's `unstable-libinput-09` feature may change in the next versions: check it again when updating Slint.

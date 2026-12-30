@@ -1,320 +1,326 @@
-# wally-gui — pannello HUD per MQTT/Home Assistant (tablet a parete)
+# wally-gui — HUD panel for MQTT/Home Assistant (wall-mounted tablet)
 
-> **Dalla versione 0.3.0** le schermate si disegnano con il **Composer** del pannello web e la
-> discovery non gira più nell'app. Vedi la sezione «Schermate (dalla 0.3.0)»; dove le sezioni più
-> vecchie dicono altro (schede automatiche, entità nascoste, discovery nell'app), vale quella.
+> **Since version 0.3.0** the screens are drawn with the web panel's **Composer** and
+> discovery no longer runs in the app. See the section «Screens (since 0.3.0)»; where older
+> sections say otherwise (automatic tabs, hidden entities, discovery in the app), that section wins.
 
-Interfaccia in inglese. App Rust + [Slint](https://slint.dev) 1.19 che disegna **direttamente su DRM/KMS** (nessun server grafico) e legge il touch con libinput. Gira su postmarketOS (Nura v26.12, armv7, musl).
+Interface in English. Rust app + [Slint](https://slint.dev) 1.19 that draws **directly on DRM/KMS** (no display server) and reads the touch with libinput. It runs on postmarketOS (Nura v26.12, armv7, musl).
 
-## Struttura
+## Layout
 
-| File | Contenuto |
+| File | Contents |
 |---|---|
-| `ui/app.slint` | aspetto degli elementi HUD |
-| `src/main.rs` | stato, valori degli elementi, comandi, ricarica del layout, screenshot |
-| `src/layout.rs` | formato di `layout.json` (**usato anche dal pannello web**) |
-| `src/discovery.rs` | parser della MQTT discovery (**usato solo dal pannello web**) |
-| `src/hud.rs` | cornici luminose e indicatori, generati all'avvio nel colore scelto; icone |
-| `src/mqtt.rs` | client MQTT (rumqttc) in un thread separato |
-| `src/paths.rs` | **tutti i percorsi** dei file dell'app e del pannello web (vedi `../LEGGIMI.md`) |
-| `src/config.rs` | lettura di `/var/lib/wally/config/gui.toml` (se manca: valori predefiniti, senza MQTT) |
-| `src/cameras.rs` | formato di `cameras.json` (**usato anche dal pannello web**) |
-| `src/camera.rs` | telecamere: RTSP, immagine singola HTTP, nuovi tentativi, prova dal pannello |
-| `src/capture.rs` | fotocamere del tablet (V4L2 e media controller): per ora `rockchip-cif` della Miia MT-101; rotazione delle immagini |
-| `src/local.rs` | un solo lettore della fotocamera, condiviso tra gli elementi sullo schermo e la webcam |
-| `src/webcam.rs` | formato di `webcam.json` (**usato anche dal pannello web**) |
-| `src/rtsp.rs` | webcam: server RTSP (TCP e UDP, login Digest), compressione H.264 e AAC con `ffmpeg` |
-| `src/mfc.rs` | decodifica H.264 con il chip video, V4L2: decoder *stateful* (`s5p-mfc` del SM-T310) o *stateless* (Hantro dei Rockchip, Miia MT-101; request API), scelto da solo |
-| `src/ffmpeg.rs`, `src/decoder.rs` | decodifica H.264 con la CPU (programma `ffmpeg`), sul PC e sui tablet senza decoder hardware (Lenovo TB-7305X); `decoder.rs` sceglie tra i due |
-| `src/h264.rs` | intestazioni H.264: SPS riscritto per il video senza ritardo; per i decoder stateless SPS, PPS, fette, POC e riferimenti |
-| `src/ages.rs` | da quanto tempo un valore è aggiornato o non cambia (orari in `/var/lib/wally/state/ages.json`) |
-| `src/audio.rs` | uscita audio e microfono ALSA senza librerie, regolatori presi dal profilo UCM |
-| `src/screen.rs` | retroilluminazione, tocchi, calibrazione del touch |
-| `src/offscreen.rs` | prova sul PC senza finestra (feature `desktop`) |
-| `assets/` | icone e font, condivisi con l'anteprima del composer |
+| `ui/app.slint` | look of the HUD elements |
+| `src/main.rs` | state, element values, commands, layout reload, screenshots |
+| `src/layout.rs` | format of `layout.json` (**also used by the web panel**) |
+| `src/discovery.rs` | MQTT discovery parser (**used only by the web panel**) |
+| `src/hud.rs` | glowing frames and indicators, generated at start-up in the chosen colour; icons |
+| `src/mqtt.rs` | MQTT client (rumqttc) in a separate thread |
+| `src/paths.rs` | **all the paths** of the files of the app and of the web panel (see `../README.md`) |
+| `src/config.rs` | reading of `/var/lib/wally/config/gui.toml` (if missing: default values, without MQTT) |
+| `src/cameras.rs` | format of `cameras.json` (**also used by the web panel**) |
+| `src/camera.rs` | cameras: RTSP, single HTTP picture, retries, test from the panel |
+| `src/capture.rs` | the tablet's cameras (V4L2 and media controller): for now `rockchip-cif` of the Miia MT-101; picture rotation |
+| `src/local.rs` | a single reader of the camera, shared between the elements on the screen and the webcam |
+| `src/webcam.rs` | format of `webcam.json` (**also used by the web panel**) |
+| `src/rtsp.rs` | webcam: RTSP server (TCP and UDP, Digest login), H.264 and AAC compression with `ffmpeg` |
+| `src/mfc.rs` | H.264 decoding with the video chip, V4L2: *stateful* decoder (`s5p-mfc` of the SM-T310) or *stateless* (Hantro of the Rockchips, Miia MT-101; request API), chosen by itself |
+| `src/ffmpeg.rs`, `src/decoder.rs` | H.264 decoding with the CPU (`ffmpeg` program), on the PC and on tablets without a hardware decoder (Lenovo TB-7305X); `decoder.rs` chooses between the two |
+| `src/h264.rs` | H.264 headers: SPS rewritten for video without delay; for stateless decoders SPS, PPS, slices, POC and references |
+| `src/ages.rs` | how long a value has been updated or unchanged (times in `/var/lib/wally/state/ages.json`) |
+| `src/audio.rs` | ALSA audio output and microphone without libraries, controls taken from the UCM profile |
+| `src/screen.rs` | backlight, touches, touch calibration |
+| `src/offscreen.rs` | test on the PC without a window (`desktop` feature) |
+| `assets/` | icons and fonts, shared with the composer preview |
 
-## Schermate (dalla 0.3.0)
+## Screens (since 0.3.0)
 
-`/var/lib/wally/config/layout.json`, scritto dal composer: schede, elementi (`panel`, `button`, `switch`,
-`sensor`, `climate`, `lock`, `camera`, `tabletcam`), posizioni e collegamenti MQTT. L'app controlla il file ogni secondo e lo
-ricarica senza riavviarsi; se è sbagliato tiene quello precedente e segnala l'errore al pannello web.
+`/var/lib/wally/config/layout.json`, written by the composer: tabs, elements (`panel`, `button`, `switch`,
+`sensor`, `climate`, `lock`, `camera`, `tabletcam`), positions and MQTT links. The app checks the file every second and
+reloads it without restarting; if it is wrong it keeps the previous one and reports the error to the web panel.
 
-- Posizioni in celle, separate per schermo orizzontale (`land`, 48×24) e verticale (`port`, 32×44):
-  lo stesso layout si adatta a risoluzioni diverse.
-- L'app si iscrive **solo** ai topic del layout.
-- `client_id` predefinito (`wally-gui`, o il vecchio `tab3-gui`): si aggiungono le ultime 6 cifre del MAC, così due tablet non si
-  scollegano a vicenda.
-- Clima: lo stato «riscaldamento attivo» compare solo se il dispositivo ha un `action_topic`;
-  altrimenti si mostra il modo scelto.
-- Screenshot: creando `/run/wally/shot.request` l'app scrive `shot.png` accanto.
+- Positions in cells, separate for landscape (`land`, 48×24) and portrait (`port`, 32×44) screens:
+  the same layout adapts to different resolutions.
+- The app subscribes **only** to the topics of the layout.
+- Default `client_id` (`wally-gui`, or the old `tab3-gui`): the last 6 digits of the MAC address are added, so two tablets do not
+  disconnect each other.
+- Climate: the «heating on» state appears only if the device has an `action_topic`;
+  otherwise the chosen mode is shown.
+- Screenshots: creating `/run/wally/shot.request` makes the app write `shot.png` next to it.
 
-Per aggiungere un tipo di elemento: `KINDS` in `src/layout.rs`, `live_tile` in `src/main.rs`, il disegno in
-`ui/app.slint`; nel pannello web `WIDGETS`, `FIELDS` e `drawTile` in `web/composer.js`.
+To add a kind of element: `KINDS` in `src/layout.rs`, `live_tile` in `src/main.rs`, the drawing in
+`ui/app.slint`; in the web panel `WIDGETS`, `FIELDS` and `drawTile` in `web/composer.js`.
 
-### Provare sul PC
+### Trying it on the PC
 
 ```sh
-WALLY_DATA=/tmp/prova WALLY_OFFSCREEN=1280x800 wally-gui config.toml   # compilata con la feature desktop
-echo "640 400" > /tmp/prova/run/tap        # simula un tocco
-touch /tmp/prova/run/shot.request          # crea shot.png
+WALLY_DATA=/tmp/test WALLY_OFFSCREEN=1280x800 wally-gui config.toml   # built with the desktop feature
+echo "640 400" > /tmp/test/run/tap         # simulates a touch
+touch /tmp/test/run/shot.request           # creates shot.png
 ```
 
-Nella compilazione `desktop` riavvio e spegnimento sono disattivati. Le librerie del tablet valgono solo per
-il target armv7 (`.cargo/config.toml`), quindi per il PC si usano quelle di sistema senza altro.
+In the `desktop` build reboot and power-off are disabled. The tablet libraries apply only to
+the armv7 target (`.cargo/config.toml`), so on the PC the system ones are used without anything else.
 
-## Compilare (sul PC)
+## Building (on the PC)
 
-Prerequisiti, una volta sola:
+Prerequisites, once:
 
 ```sh
-# Rust con il target del tablet
+# Rust with the tablet's target
 rustup target add armv7-unknown-linux-musleabihf
 sudo apt install clang lld pkg-config
 ```
 
-Le librerie del tablet (sysroot) sono in `../sysroot`: se manca, si crea con
-`../strumenti/prepara-sysroot.sh` (pacchetti Alpine/postmarketOS v26.12, circa 480 MB,
-non serve pmbootstrap). Vedi `../LEGGIMI.md`.
+The tablet libraries (sysroot) are in `../sysroot`: if missing, it is created with
+`../tools/prepare-sysroot.sh` (Alpine/postmarketOS v26.12 packages, about 480 MB,
+no pmbootstrap needed). See `../README.md`.
 
-Compilazione per il tablet (circa 3 minuti la prima volta, poi pochi secondi):
+Build for the tablet (about 3 minutes the first time, then a few seconds):
 
 ```sh
 cargo build --release
 # → target/armv7-unknown-linux-musleabihf/release/wally-gui  (~11 MB)
 ```
 
-Provare l'interfaccia sul PC in una finestra (non ancora provato):
+Trying the interface on the PC in a window (not tried yet):
 
 ```sh
 cargo run --release --target x86_64-unknown-linux-gnu --no-default-features --features desktop
 ```
 
-## Installare e avviare sul tablet
+Tests on the PC (they need `libfontconfig-dev`, `libinput-dev` and `libxkbcommon-dev`):
 
-Si installa con il pacchetto e `setup.sh` (vedi `../LEGGIMI.md`). Librerie necessarie sul tablet:
+```sh
+cargo test --target x86_64-unknown-linux-gnu
+```
+
+## Installing and starting on the tablet
+
+It is installed with the package and `setup.sh` (see `../README.md`). Libraries needed on the tablet:
 
 ```sh
 sudo apk add libinput libxkbcommon fontconfig font-dejavu libgcc
 ```
 
-Per una prova rapida di un binario appena compilato, sul tablet già installato:
+For a quick test of a freshly built binary, on a tablet already installed:
 
 ```sh
 scp target/armv7-unknown-linux-musleabihf/release/wally-gui <tablet>:/tmp/
 ssh <tablet> 'sudo rc-service wally-gui stop; sudo -u wally /tmp/wally-gui'
 ```
 
-## Risultati della prima prova (21/12/2026)
+## Results of the first test (21/12/2026)
 
-- `Using Software renderer`, `Rendering at 800x1280`: avvio in **0,55 s**.
-- RAM: circa **10 MB**. CPU a riposo: **0%**.
-- Touch: funziona (tocchi registrati nel log).
-- Avviso: `Could not prepare the virtual console: Could not open /dev/tty0: Permission denied`. Senza accesso a `tty0` Slint non può spegnere la console di testo del kernel, che potrebbe ricomparire sopra l'app. Da sistemare quando l'app diventerà un servizio all'avvio.
+- `Using Software renderer`, `Rendering at 800x1280`: start-up in **0.55 s**.
+- RAM: about **10 MB**. CPU at rest: **0%**.
+- Touch: works (touches recorded in the log).
+- Warning: `Could not prepare the virtual console: Could not open /dev/tty0: Permission denied`. Without access to `tty0` Slint cannot turn off the kernel's text console, which could reappear over the app. To be fixed when the app becomes a service at boot.
 
-## Pannello MQTT (21/12/2026)
+## MQTT panel (21/12/2026)
 
-L'app si configura da sola come Home Assistant:
+The app sets itself up like Home Assistant:
 
-1. si iscrive a `homeassistant/+/+/config` e `homeassistant/+/+/+/config` (le configurazioni sono *retained*, quindi arrivano subito);
-2. per ogni configurazione crea l'entità (abbreviazioni come `stat_t`, `cmd_t`, `~` espanse) e si iscrive ai topic di stato e di disponibilità;
-3. se un dispositivo pubblica una nuova configurazione (per esempio dopo `homeassistant/status` = `online`) o la cancella (payload vuoto), l'elenco si aggiorna da solo.
+1. it subscribes to `homeassistant/+/+/config` and `homeassistant/+/+/+/config` (the configurations are *retained*, so they arrive at once);
+2. for every configuration it creates the entity (abbreviations such as `stat_t`, `cmd_t`, `~` expanded) and subscribes to the state and availability topics;
+3. if a device publishes a new configuration (for example after `homeassistant/status` = `online`) or deletes it (empty payload), the list updates by itself.
 
-Componenti gestiti: `switch`, `sensor`, `climate` (temperatura ±, modo, ventola), `button`, `lock`. I `tag` vengono ignorati.
+Handled components: `switch`, `sensor`, `climate` (temperature ±, mode, fan), `button`, `lock`. `tag`s are ignored.
 
-Nel file di configurazione, `confirm_devices` elenca i dispositivi (per inizio del nome) che chiedono conferma prima di agire: per default il quadro elettrico (`EE_`) e il garage (`HK-`). `hide_devices` nasconde dispositivi.
+In the configuration file, `confirm_devices` lists the devices (by start of the name) that ask for confirmation before acting: by default the electrical panel (`EE_`) and the garage (`HK-`). `hide_devices` hides devices.
 
-Test della discovery (vanno eseguiti sul tablet, perché sul PC Slint non compila senza backend):
+Discovery tests (run on the tablet; on the PC see «Building»):
 
 ```sh
-cargo test --release --no-run   # stampa il percorso del binario di test
-scp <binario> <tablet>:/tmp/t && ssh <tablet> /tmp/t
+cargo test --release --no-run   # prints the path of the test binary
+scp <binary> <tablet>:/tmp/t && ssh <tablet> /tmp/t
 ```
 
-Misure: RAM circa 11 MB; CPU 0% a riposo, picchi del 10-50% su un core quando arrivano valori (ridisegno software).
+Measurements: RAM about 11 MB; CPU 0% at rest, peaks of 10-50% on one core when values arrive (software redraw).
 
-## Spegnimento e riavvio
+## Power-off and reboot
 
-Nel composer, alla voce *Sistema*, ci sono i pulsanti **Riavvia** e **Spegni** da mettere in una scheda: entrambi chiedono sempre conferma. L'app esegue `sudo -n /usr/sbin/reboot` o `sudo -n /usr/sbin/poweroff`, permessi senza password solo per questi due comandi:
+In the composer, under *System*, there are the **Restart** and **Turn off** buttons to put in a tab: both always ask for confirmation. The app runs `sudo -n /usr/sbin/reboot` or `sudo -n /usr/sbin/poweroff`, allowed without a password only for these two commands:
 
 ```sh
-# /etc/sudoers.d/wally (root:root, 0440), scritto da setup.sh
+# /etc/sudoers.d/wally (root:root, 0440), written by setup.sh
 wally ALL=(root) NOPASSWD: /usr/sbin/poweroff, /usr/sbin/reboot
 ```
 
-## Avvio automatico (OpenRC)
+## Start at boot (OpenRC)
 
-Il servizio `webserver/deploy/wally-gui.initd` viene installato da `setup.sh` come `/etc/init.d/wally-gui`:
+The `webserver/deploy/wally-gui.initd` service is installed by `setup.sh` as `/etc/init.d/wally-gui`:
 
-- gira come utente di sistema `wally` (cache dei caratteri in `/var/lib/wally/state/cache`) sotto `supervise-daemon`, che lo
-  riavvia dopo 3 s se termina;
-- prima di partire crea `/run/wally` e scollega la console di testo del kernel (fbcon,
-  `/sys/class/vtconsole/vtcon1/bind` = 0); allo stop la ricollega;
+- it runs as the system user `wally` (font cache in `/var/lib/wally/state/cache`) under `supervise-daemon`, which
+  restarts it after 3 s if it ends;
+- before starting it creates `/run/wally` and unbinds the kernel's text console (fbcon,
+  `/sys/class/vtconsole/vtcon1/bind` = 0); on stop it binds it again;
 - log in `/var/log/wally/gui.log`.
 
-L'avviso `Could not open /dev/tty0` nel log è innocuo: la console viene già spenta dal servizio.
+The `Could not open /dev/tty0` warning in the log is harmless: the console is already turned off by the service.
 
-## Batteria, Wi‑Fi e Bluetooth
+## Battery, Wi‑Fi and Bluetooth
 
-Nella barra in alto, aggiornati ogni 5 s:
+In the top bar, updated every 5 s:
 
-- **batteria** (da `/sys/class/power_supply`): icona con la percentuale all'interno, **verde** al 100%, **arancio** in
-  carica, **rossa** se non si sta caricando. Se il kernel ne elenca più di una (TB-7305X, tastiere Bluetooth) vale
-  quella del tablet con la percentuale, come nel pannello web;
-- **Wi‑Fi**: quattro livelli (da −55, −65 e −75 dBm in su, come nel pannello web); rossa e barrata se non è collegato,
-  assente se il tablet non ha il Wi‑Fi;
-- **Bluetooth**: l'icona compare solo quando c'è almeno un dispositivo collegato.
+- **battery** (from `/sys/class/power_supply`): icon with the percentage inside, **green** at 100%, **orange** while
+  charging, **red** if it is not charging. If the kernel lists more than one (TB-7305X, Bluetooth keyboards) the
+  tablet's one with the percentage is used, as in the web panel;
+- **Wi‑Fi**: four levels (from −55, −65 and −75 dBm upwards, as in the web panel); red and crossed out if not connected,
+  absent if the tablet has no Wi‑Fi;
+- **Bluetooth**: the icon appears only when at least one device is connected.
 
-Wi‑Fi e Bluetooth si leggono dal kernel (`src/radio.rs`): il segnale con nl80211, le connessioni aperte da BlueZ da
-`/sys/class/bluetooth` (voci come `hci0:11`). Non servono altri pacchetti né permessi per l'utente `wally`.
-Il segnale si chiede per il solo access point in uso: l'elenco delle stazioni con `brcmfmac` (SM-T310) può restare
-vuoto anche a Wi‑Fi collegato. Per controllare i valori letti su un tablet: `<binario di test> --ignored --nocapture real_values`.
+Wi‑Fi and Bluetooth are read from the kernel (`src/radio.rs`): the signal with nl80211, the connections opened by BlueZ from
+`/sys/class/bluetooth` (entries such as `hci0:11`). No other packages or permissions are needed for the `wally` user.
+The signal is asked for the access point in use only: the station list with `brcmfmac` (SM-T310) can stay
+empty even with Wi‑Fi connected. To check the values read on a tablet: `<test binary> --ignored --nocapture real_values`.
 
-## Dalla versione 0.2: firmware e pannello web
+## Since version 0.2: firmware and web panel
 
-L'app fa parte del **firmware Wally** insieme al pannello web (`../webserver`): si installa e si
-aggiorna dalla pagina **Updates** del pannello (vedi `../webserver/README.md`).
-Il programma è in `/opt/wally/current/wally-gui`; il servizio è `webserver/deploy/wally-gui.initd`.
+The app is part of the **Wally firmware** together with the web panel (`../webserver`): it is installed and
+updated from the **Updates** page of the panel (see `../webserver/README.md`).
+The program is in `/opt/wally/current/wally-gui`; the service is `webserver/deploy/wally-gui.initd`.
 
-Novità della 0.2 (impostabili dal pannello web, sezioni *MQTT* e *Schermo*):
+New in 0.2 (set from the web panel, *MQTT* and *Screen* sections):
 
-- **schede**: automatiche (una per area della discovery) o personalizzate (`[[ui.tabs]]`), scheda «Altro»;
-- **entità nascoste** (`ui.hidden_entities`) e **nomi personalizzati** (`ui.names`);
-- **schermo**: spegnimento dopo `display.screen_off_secs` senza tocchi, riaccensione al tocco (il
-  primo tocco non attiva comandi) o con il tasto di accensione, che lo spegne anche subito. Touchscreen e tasti si riconoscono
-  dalle capacità dichiarate in `/sys/class/input` (multitocco, accensione, volume) oltre che dal nome (dalla 0.5.13);
-  luminosità `display.brightness`, rotazione `display.rotation` (0/90/180/270);
-- file `/var/lib/wally/state/state.json` con entità e stato MQTT, letto dal pannello web.
+- **tabs**: automatic (one per discovery area) or custom (`[[ui.tabs]]`), «Other» tab;
+- **hidden entities** (`ui.hidden_entities`) and **custom names** (`ui.names`);
+- **screen**: power-off after `display.screen_off_secs` without touches, wake-up on touch (the
+  first touch does not trigger commands) or with the power key, which also turns it off at once. Touchscreen and keys are recognised
+  from the capabilities declared in `/sys/class/input` (multitouch, power, volume) as well as from the name (since 0.5.13);
+  brightness `display.brightness`, rotation `display.rotation` (0/90/180/270);
+- file `/var/lib/wally/state/state.json` with entities and MQTT state, read by the web panel.
 
-Permessi della retroilluminazione: regola udev `webserver/deploy/71-backlight.rules` (gruppo `video`).
+Backlight permissions: udev rule `webserver/deploy/71-backlight.rules` (group `video`).
 
-### Luminosità automatica (dalla 0.5.8)
+### Automatic brightness (since 0.5.8)
 
-`src/light.rs` legge il sensore di luce (IIO, `cm3323`) ogni 300 ms, solo a schermo acceso. In `[display]`:
-`auto_brightness` (predefinito `false`), `auto_min`/`auto_max` (1–255) e `light_dark`/`light_bright`, cioè le letture
-grezze (non lux) da considerare «buio» e «piena luce». Tra i due valori la luminosità cresce per rapporti, con una
-media di circa un secondo e passaggi graduali (circa 3 secondi in tutto). All'accensione dello schermo si parte subito dal valore giusto.
-Si regola dalla pagina *Schermo* del pannello e si applica senza riavvio; senza sensore vale `brightness`.
+`src/light.rs` reads the light sensor (IIO, `cm3323`) every 300 ms, only with the screen on. In `[display]`:
+`auto_brightness` (default `false`), `auto_min`/`auto_max` (1–255) and `light_dark`/`light_bright`, that is the raw
+readings (not lux) to take as «dark» and «full light». Between the two values the brightness grows by ratios, with an
+average of about one second and gradual steps (about 3 seconds in all). When the screen turns on it starts at once from the right value.
+It is set from the *Screen* page of the panel and applied without restart; without a sensor `brightness` is used.
 
-## Accelerazione hardware (dalla 0.2.4)
+## Hardware acceleration (since 0.2.4)
 
-L'app usa la GPU **Mali-400** (driver Mesa `lima`, OpenGL ES 2.0) tramite il renderer **FemtoVG** di
-Slint; il display Exynos e la GPU sono uniti dal driver Mesa `exynos_dri.so` (kmsro).
-Se la GPU non parte, Slint passa da solo al renderer software. Nel pannello web, pagina *Schermo*,
-si può forzare il software (`display.renderer = "software"`) e vedere quale renderer è in uso.
+The app uses the **Mali-400** GPU (Mesa `lima` driver, OpenGL ES 2.0) through Slint's **FemtoVG**
+renderer; the Exynos display and the GPU are joined by the Mesa `exynos_dri.so` driver (kmsro).
+If the GPU does not start, Slint falls back to the software renderer by itself. In the web panel, *Screen* page,
+the software renderer can be forced (`display.renderer = "software"`) and the renderer in use can be seen.
 
-Pacchetti necessari sul tablet (l'app ora è collegata a `libgbm.so.1`):
+Packages needed on the tablet (the app is now linked to `libgbm.so.1`):
 
 ```sh
 sudo apk add mesa-dri-gallium mesa-egl mesa-gbm mesa-gles
 ```
 
-Prova della GPU: `kmscube -D /dev/dri/card0` (a app ferma) → «renderer: Mali400», «OpenGL ES 2.0 Mesa 26.3.2».
+GPU test: `kmscube -D /dev/dri/card0` (with the app stopped) → «renderer: Mali400», «OpenGL ES 2.0 Mesa 26.3.2».
 
-Misure a schermo acceso, senza tocchi, solo aggiornamenti MQTT e orologio (60 s ciascuna):
+Measurements with the screen on, no touches, only MQTT updates and clock (60 s each):
 
-| Renderer | CPU (un core) | RAM |
+| Renderer | CPU (one core) | RAM |
 |---|---|---|
-| Software | 1,50 % | 11 MB |
-| GPU (FemtoVG) | 1,85 % | 55 MB |
+| Software | 1.50 % | 11 MB |
+| GPU (FemtoVG) | 1.85 % | 55 MB |
 
-A riposo la GPU non fa risparmiare: FemtoVG ridisegna tutto lo schermo a ogni cambiamento, il
-software solo le zone cambiate. Il vantaggio è nello scorrimento, nelle animazioni e soprattutto
-nel video (scalatura e composizione dei fotogrammi fatte dalla GPU).
+At rest the GPU saves nothing: FemtoVG redraws the whole screen at every change, the
+software renderer only the changed areas. The advantage is in scrolling, animations and above all
+in video (scaling and composition of the frames done by the GPU).
 
-## Rotazione e touch (dalla 0.2.5)
+## Rotation and touch (since 0.2.5)
 
-Slint ruota il disegno (`SLINT_KMS_ROTATION`) ma non le coordinate del touch. L'app imposta quindi
-in libinput la **matrice di calibrazione** del touchscreen (funzione `screen::touch_matrix`), tramite
+Slint rotates the drawing (`SLINT_KMS_ROTATION`) but not the touch coordinates. So the app sets
+in libinput the **calibration matrix** of the touchscreen (function `screen::touch_matrix`), through
 `slint::BackendSelector::with_libinput_event_hook` (feature `unstable-libinput-09`, crate `input` 0.10):
 
-| Rotazione | Matrice |
+| Rotation | Matrix |
 |---|---|
 | 90° | `0 1 0  -1 0 1` |
 | 180° | `-1 0 1  0 -1 1` |
 | 270° | `0 -1 1  1 0 0` |
 
-La matrice si applica all'evento «dispositivo aggiunto», che libinput consegna insieme al primo
-tocco dopo l'avvio dell'app: quel primo tocco può non essere ancora corretto. Nel log compare
-`touch: calibrazione di «MELFAS MMS114 Touchscreen» …`.
+The matrix is applied on the «device added» event, which libinput delivers together with the first
+touch after the app starts: that first touch may not be corrected yet. The log shows
+`touch: calibration of «MELFAS MMS114 Touchscreen» …`.
 
-## Telecamere
+## Cameras
 
-Indirizzi, utente e password stanno in `/var/lib/wally/secrets/cameras.json` (root, gruppo wally, permessi 0640: l'app la legge soltanto), separati dal layout.
-Ogni riquadro sceglie: dal vivo o un'immagine ogni N secondi, audio (mai / solo a schermo intero / sempre),
-volume e tempo massimo a schermo intero. Il volume si regola anche dallo schermo: la scelta resta in
-`/var/lib/wally/state/volumes.json` e vale finché non lo si cambia nel composer.
-Il guadagno (`[audio] gain_db`, 0–24, predefinito 12) si regola dalla pagina «Audio» del pannello e si applica
-senza riavvio; un limitatore tiene a bada i picchi. Le connessioni si chiudono in standby e cambiando scheda; a schermo
-intero resta attiva solo la telecamera ingrandita.
+Addresses, user and password are in `/var/lib/wally/secrets/cameras.json` (root, group wally, permissions 0640: the app only reads it), separate from the layout.
+Each tile chooses: live or one picture every N seconds, audio (never / only full screen / always),
+volume and maximum time in full screen. The volume can also be set from the screen: the choice stays in
+`/var/lib/wally/state/volumes.json` and holds until it is changed in the composer.
+The gain (`[audio] gain_db`, 0–24, default 12) is set from the «Audio» page of the panel and applied
+without restart; a limiter keeps the peaks in check. Connections are closed in standby and when changing tab; in full
+screen only the enlarged camera stays active.
 
-- Solo **H.264**: il chip video non decodifica l'H.265. Con ONVIF il pannello propone da solo il flusso adatto (di solito quello secondario).
-- Dopo una password rifiutata si aspettano 2 minuti prima di riprovare, per non farsi bloccare dalla telecamera.
-- Misure sull'SM-T310, 640×360 a 15 fps: un video dal vivo circa 85% di un core su due, due video circa 105%,
-  un'immagine ogni 5 s circa 2%; RAM 55–72 MB.
-- Con un file `perf` in `/run/wally/` l'app scrive nel log la velocità di disegno.
-- Ritardo del video: molte telecamere non dichiarano che le immagini arrivano in ordine, e il decoder ne tratteneva 16
-  (un secondo a 15 fps). `src/h264.rs` completa l'intestazione e ne resta in sospeso una sola; se arrivano immagini B
-  si torna all'intestazione originale. `examples/prova_ritardo.rs` misura il ritardo di decoder, rete e telecamera.
-- Con il renderer software e lo schermo a 90° o 270° l'immagine dello schermo nel pannello non è disponibile (limite di Slint 1.19.1).
-- Senza decoder hardware (dalla 0.5.14, Lenovo TB-7305X) serve il pacchetto `ffmpeg` (`apk add ffmpeg`): un processo per
-  telecamera. Misure sul TB-7305X (Cortex-A53 a 950 MHz, un core): 640×360 ~72 immagini al secondo, 720p ~19, 1080p ~12.
-  Usare il flusso secondario.
-- Prove sul tablet: `examples/prova_mfc.rs` (decodifica) e `examples/prova_audio.rs` (altoparlante).
-- Decoder stateless (26/12, Miia MT-101, RK3066): il kernel non legge il flusso, quindi `h264.rs`
-  gli passa SPS, PPS, i campi della fetta, l'ordine delle immagini (POC, tipi 0/1/2) e
-  l'elenco dei riferimenti (finestra scorrevole e operazioni MMCO). Provato bit per bit contro
-  ffmpeg (`prova_mfc video.h264 0 tutte.rgba`) con baseline, main a 4 fette, high con CABAC e
-  8×8, immagini B con piramide e MMCO, matrici di scala predefinite ed esplicite, 720p e 1080p.
-  Non gestiti: video interlacciato (a campi) e FMO. Velocità sul RK3066: 640×360 ~70/s,
-  1280×720 ~25/s, 1920×1080 ~11/s, limitata dalla conversione NV12→RGBA sulla CPU, non dal
-  decoder. Le immagini B si riordinano secondo `max_num_reorder_frames` della VUI.
+- **H.264** only: the video chip does not decode H.265. With ONVIF the panel proposes the suitable stream by itself (usually the secondary one).
+- After a refused password it waits 2 minutes before trying again, so as not to be locked out by the camera.
+- Measurements on the SM-T310, 640×360 at 15 fps: one live video about 85% of one core out of two, two videos about 105%,
+  one picture every 5 s about 2%; RAM 55–72 MB.
+- With a `perf` file in `/run/wally/` the app writes the drawing speed to the log.
+- Video delay: many cameras do not declare that the pictures arrive in order, and the decoder held back 16 of them
+  (one second at 15 fps). `src/h264.rs` completes the header and only one stays pending; if B pictures arrive
+  it goes back to the original header. `examples/delay_test.rs` measures the delay of decoder, network and camera.
+- With the software renderer and the screen at 90° or 270° the screen picture in the panel is not available (limit of Slint 1.19.1).
+- Without a hardware decoder (since 0.5.14, Lenovo TB-7305X) the `ffmpeg` package is needed (`apk add ffmpeg`): one process per
+  camera. Measurements on the TB-7305X (Cortex-A53 at 950 MHz, one core): 640×360 ~72 pictures per second, 720p ~19, 1080p ~12.
+  Use the secondary stream.
+- Tests on the tablet: `examples/mfc_test.rs` (decoding) and `examples/audio_test.rs` (speaker).
+- Stateless decoder (26/12, Miia MT-101, RK3066): the kernel does not parse the stream, so `h264.rs`
+  passes it SPS, PPS, the slice fields, the picture order (POC, types 0/1/2) and the
+  reference list (sliding window and MMCO operations). Tested bit by bit against
+  ffmpeg (`mfc_test video.h264 0 all.rgba`) with baseline, main with 4 slices, high with CABAC and
+  8×8, B pictures with pyramid and MMCO, default and explicit scaling matrices, 720p and 1080p.
+  Not handled: interlaced (field) video and FMO. Speed on the RK3066: 640×360 ~70/s,
+  1280×720 ~25/s, 1920×1080 ~11/s, limited by the NV12→RGBA conversion on the CPU, not by the
+  decoder. B pictures are reordered according to `max_num_reorder_frames` of the VUI.
 
-## Fotocamera del tablet e webcam (dalla 0.8.0)
+## Tablet camera and webcam (since 0.8.0)
 
-Elemento `tabletcam` («Fotocamera del tablet» nel composer): `bind.camera` = `front` o `rear`, `rotate`
-(0/90/180/270, in senso orario) e `mirror`. Sul PC (feature `desktop`) ci sono due fotocamere finte.
+`tabletcam` element («Tablet camera» in the composer): `bind.camera` = `front` or `rear`, `rotate`
+(0/90/180/270, clockwise) and `mirror`. On the PC (`desktop` feature) there are two fake cameras.
 
-La **webcam** offre fotocamera e microfono come flusso RTSP, `rtsp://<tablet>:8554/webcam`, H.264 (baseline,
-un'immagine completa ogni 2 s) e AAC mono a 16 kHz. Si configura dalla pagina «Webcam» del pannello, che scrive
-`/var/lib/wally/secrets/webcam.json`; l'app lo rilegge senza riavviarsi. **È spenta finché non la si attiva.**
-Lo stato (per il pannello) è in `/run/wally/webcam.json`.
+The **webcam** offers camera and microphone as an RTSP stream, `rtsp://<tablet>:8554/webcam`, H.264 (baseline,
+a full picture every 2 s) and mono AAC at 16 kHz. It is set up from the «Webcam» page of the panel, which writes
+`/var/lib/wally/secrets/webcam.json`; the app reads it again without restarting. **It is off until it is turned on.**
+The state (for the panel) is in `/run/wally/webcam.json`.
 
-- **Login**: Digest, oppure nessuno se lo si toglie nella pagina. L'RTSP non è cifrato: video e audio viaggiano
-  in chiaro anche con la password. Non aprire la porta sul router.
-- Il pannello web non ha login: chi è nella rete può cambiare queste impostazioni o scattare una foto.
-- Fotocamera, microfono e `ffmpeg` sono accesi solo mentre qualcuno guarda, più 8 s; intanto nella barra in alto c'è una
-  telecamera rossa. Serve il pacchetto `ffmpeg` (il pannello può installarlo). Al massimo 6 connessioni.
-- I due sensori della MT-101 condividono il bus: ne funziona **uno alla volta**. La webcam ha la precedenza; un
-  elemento con l'altra fotocamera scrive che è in uso.
-- Se le impostazioni sono sbagliate la webcam si spegne, invece di tenere quelle precedenti come fanno layout e telecamere.
-- Il primo secondo di audio è muto: l'ingresso del WM8960 si assesta con un forte colpo.
-- Un altro Wally può mostrare questa webcam come telecamera RTSP normale.
-- Perché non il chip video: con il kernel attuale quello dell'RK3066 comprime solo JPEG.
+- **Login**: Digest, or none if it is turned off in the page. RTSP is not encrypted: video and audio travel
+  in clear even with the password. Do not open the port on the router.
+- The web panel has no login: anyone on the network can change these settings or take a picture.
+- Camera, microphone and `ffmpeg` are on only while someone is watching, plus 8 s; meanwhile the top bar shows a
+  red camera. The `ffmpeg` package is needed (the panel can install it). At most 6 connections.
+- The two sensors of the MT-101 share the bus: **one at a time** works. The webcam has priority; an
+  element with the other camera says that it is in use.
+- If the settings are wrong the webcam turns off, instead of keeping the previous ones as layout and cameras do.
+- The first second of audio is muted: the WM8960 input settles with a loud pop.
+- Another Wally can show this webcam as a normal RTSP camera.
+- Why not the video chip: with the current kernel the RK3066 one only compresses JPEG.
 
-Misure sulla MT-101 (due Cortex-A9, 29/12/2026, di sera con luce artificiale), CPU in percento di un core:
+Measurements on the MT-101 (two Cortex-A9, 29/12/2026, in the evening with artificial light), CPU in percent of one core:
 
-| Webcam | Immagini/s | app | video | audio |
+| Webcam | Pictures/s | app | video | audio |
 |---|---|---|---|---|
-| anteriore 640×480, 10/s | 10 | 18% | 69% | 10% |
-| posteriore 800×600, 12/s | 7–8 (limite della fotocamera con poca luce) | 57% | 120% | 12% |
-| posteriore 1600×1200 | 2 | 55% | 122% | 16% |
+| front 640×480, 10/s | 10 | 18% | 69% | 10% |
+| rear 800×600, 12/s | 7–8 (camera limit in low light) | 57% | 120% | 12% |
+| rear 1600×1200 | 2 | 55% | 122% | 16% |
 
-Il solo elemento sullo schermo, senza webcam: circa 40% di un core.
+The element on the screen alone, without webcam: about 40% of one core.
 
-### Lenovo TB-7305X (dalla 0.8.1)
+### Lenovo TB-7305X (since 0.8.1)
 
-Due GC2375H, driver `tb7305x-cam` (moduli del port, non di questo progetto). Il kernel dà l'immagine grezza del
-sensore, 1600×1200 a 10 bit; colori, bilanciamento del bianco ed esposizione li fa `src/gc2375h.rs`, che produce
-800×600 o 400×300, al massimo circa 18 immagini al secondo. Anche qui funziona **una telecamera alla volta**.
-L'esposizione è a passi di 10 ms, contro lo sfarfallio delle lampade a 50 Hz.
+Two GC2375H, `tb7305x-cam` driver (modules of the port, not of this project). The kernel gives the raw picture of the
+sensor, 1600×1200 at 10 bits; colours, white balance and exposure are done by `src/gc2375h.rs`, which produces
+800×600 or 400×300, at most about 18 pictures per second. Here too **one camera at a time** works.
+Exposure is in steps of 10 ms, against the flicker of 50 Hz lamps.
 
-### Samsung SM-T310 (dalla 0.8.2)
+### Samsung SM-T310 (since 0.8.2)
 
-Sony ISX012 (posteriore) e SiliconFile SR130PC20 (anteriore), con i driver del kernel
-[samsung-smt310-linux-alpine](https://github.com/neorob85/samsung-smt310-linux-alpine) (Linux 7.2.9). Tutti e due
-hanno un ISP proprio e danno già l'immagine finita. Il kernel usa l'interfaccia fotocamere degli Exynos
-(`s5p-fimc-md`): per ogni sensore `src/capture.rs` segue il collegamento sensore → ricevitore MIPI (`s5p-mipi-csis.N`)
-→ `FIMC.N` → `fimc.N.capture`, lo attiva e imposta lo stesso formato su tutti i pezzi; FIMC converte in NV12 da solo.
-Davanti o dietro lo dice il device tree (`orientation`) se c'è, altrimenti il nome del sensore (`sr130pc20` è
-l'anteriore). Risoluzioni: posteriore da 320×240 a 1280×720 (800×480 se non se ne chiede una), anteriore da 320×240
-a 640×480. Ogni sensore ha il suo percorso, ma Wally ne usa comunque **uno alla volta**.
+Sony ISX012 (rear) and SiliconFile SR130PC20 (front), with the kernel drivers of
+[samsung-smt310-linux-alpine](https://github.com/neorob85/samsung-smt310-linux-alpine) (Linux 7.2.9). Both
+have their own ISP and already give the finished picture. The kernel uses the Exynos camera interface
+(`s5p-fimc-md`): for each sensor `src/capture.rs` follows the link sensor → MIPI receiver (`s5p-mipi-csis.N`)
+→ `FIMC.N` → `fimc.N.capture`, enables it and sets the same format on all the pieces; FIMC converts to NV12 by itself.
+Front or rear is told by the device tree (`orientation`) if present, otherwise by the sensor name (`sr130pc20` is
+the front one). Resolutions: rear from 320×240 to 1280×720 (800×480 if none is asked), front from 320×240
+to 640×480. Each sensor has its own path, but Wally still uses **one at a time**.

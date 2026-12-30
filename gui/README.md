@@ -307,3 +307,14 @@ Due GC2375H, driver `tb7305x-cam` (moduli del port, non di questo progetto). Il 
 sensore, 1600×1200 a 10 bit; colori, bilanciamento del bianco ed esposizione li fa `src/gc2375h.rs`, che produce
 800×600 o 400×300, al massimo circa 18 immagini al secondo. Anche qui funziona **una telecamera alla volta**.
 L'esposizione è a passi di 10 ms, contro lo sfarfallio delle lampade a 50 Hz.
+
+### Samsung SM-T310 (dalla 0.8.2)
+
+Sony ISX012 (posteriore) e SiliconFile SR130PC20 (anteriore), con i driver del kernel
+[samsung-smt310-linux-alpine](https://github.com/neorob85/samsung-smt310-linux-alpine) (Linux 7.2.9). Tutti e due
+hanno un ISP proprio e danno già l'immagine finita. Il kernel usa l'interfaccia fotocamere degli Exynos
+(`s5p-fimc-md`): per ogni sensore `src/capture.rs` segue il collegamento sensore → ricevitore MIPI (`s5p-mipi-csis.N`)
+→ `FIMC.N` → `fimc.N.capture`, lo attiva e imposta lo stesso formato su tutti i pezzi; FIMC converte in NV12 da solo.
+Davanti o dietro lo dice il device tree (`orientation`) se c'è, altrimenti il nome del sensore (`sr130pc20` è
+l'anteriore). Risoluzioni: posteriore da 320×240 a 1280×720 (800×480 se non se ne chiede una), anteriore da 320×240
+a 640×480. Ogni sensore ha il suo percorso, ma Wally ne usa comunque **uno alla volta**.

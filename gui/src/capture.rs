@@ -1,9 +1,10 @@
 //! The tablet's own cameras, read straight from the kernel (V4L2 and media controller, no libraries).
 //!
 //! Supported so far: the Rockchip camera interface (`rockchip-cif`) of the Miia MT-101, where the
-//! front and rear sensors share the same bus, so only one at a time can work, and the cameras of the
-//! Lenovo TB-7305X (`gc2375h.rs`), again one at a time. On the other tablets `list` is empty and the
-//! functions that need a camera are not offered.
+//! front and rear sensors share the same bus, so only one at a time can work; the Exynos camera
+//! interface (`s5p-fimc-md`) of the Samsung SM-T310, where each sensor has its own MIPI receiver
+//! and FIMC; and the cameras of the Lenovo TB-7305X (`gc2375h.rs`), one at a time. On the other
+//! tablets `list` is empty and the functions that need a camera are not offered.
 //!
 //! On a PC (feature `desktop`) there are two fake cameras with a moving picture, for the tests.
 
@@ -107,6 +108,8 @@ mod imp {
     use std::time::{Duration, Instant};
 
     const UYVY8_2X8: u32 = 0x2006;
+    const VYUY8_2X8: u32 = 0x2007; // what the MIPI receiver of the Exynos accepts from the sensors
+    const YUYV8_2X8: u32 = 0x2008;
     const SENSOR: u32 = 0x0002_0001; // MEDIA_ENT_F_CAM_SENSOR
     const LINK_ENABLED: u32 = 1;
 
@@ -119,12 +122,23 @@ mod imp {
     /// `struct v4l2_subdev_format`
     #[repr(C)] #[derive(Clone, Copy, Default)]
     struct SubFormat { which: u32, pad: u32, width: u32, height: u32, code: u32, field: u32, colorspace: u32, rest: [u16; 14], stream: u32, reserved: [u32; 7] }
+    /// `struct media_links_enum`
+    #[repr(C)]
+    struct LinksEnum { entity: u32, pads: *mut Pad, links: *mut Link, reserved: [u32; 4] }
     /// `struct v4l2_subdev_frame_size_enum`
     #[repr(C)] #[derive(Clone, Copy, Default)]
     struct SubSize { index: u32, pad: u32, code: u32, min_w: u32, max_w: u32, min_h: u32, max_h: u32, which: u32, stream: u32, reserved: [u32; 7] }
 
     fn ioctl<T>(f: &File, kind: u8, nr: u32, arg: &mut T) -> std::io::Result<()> {
         mfc::ioctl_req(f.as_raw_fd(), mfc::ioc_of::<T>(kind, 3, nr), arg as *mut T as _)
+    }
+
+    /// Message for a failed ioctl; "busy" is said in words.
+    fn ctx(what: &'static str) -> impl Fn(std::io::Error) -> String {
+        move |e| match e.raw_os_error() {
+            Some(libc::EBUSY) => "Camera in use by another program".to_string(),
+            _ => format!("camera, {what}: {e}"),
+        }
     }
 
     fn open(path: &str) -> Result<File, String> {
@@ -181,26 +195,120 @@ mod imp {
         })
     }
 
+    /// Sizes the sensor offers with that format, from 320 points wide up.
+    fn info(s: &Sensor, code: u32) -> Option<Info> {
+        let dev = open(&format!("/dev/{}", s.dev)).ok()?;
+        let mut sizes = vec![];
+        for index in 0..32 {
+            let mut q = SubSize { index, code, which: 1, ..Default::default() };
+            if ioctl(&dev, b'V', 74, &mut q).is_err() {
+                break;
+            }
+            if q.max_w >= 320 {
+                sizes.push((q.max_w, q.max_h));
+            }
+        }
+        sizes.sort();
+        sizes.dedup();
+        (!sizes.is_empty()).then(|| Info { id: s.id, sensor: s.name.split(' ').next().unwrap_or("").to_string(), sizes })
+    }
+
     pub fn list() -> Vec<Info> {
-        let Some(bus) = bus() else { return gc2375h::list() };
-        let mut found: Vec<Info> = bus.sensors.iter().filter_map(|s| {
-            let dev = open(&format!("/dev/{}", s.dev)).ok()?;
-            let mut sizes = vec![];
-            for index in 0..32 {
-                let mut q = SubSize { index, code: UYVY8_2X8, which: 1, ..Default::default() };
-                if ioctl(&dev, b'V', 74, &mut q).is_err() {
+        let mut found: Vec<Info> = if let Some(bus) = bus() {
+            bus.sensors.iter().filter_map(|s| info(s, UYVY8_2X8)).collect()
+        } else if let Some(f) = fimc() {
+            f.paths.iter().filter_map(|p| info(&p.sensor, VYUY8_2X8)).collect()
+        } else {
+            return gc2375h::list();
+        };
+        found.sort_by_key(|i| i.id);
+        found.dedup_by_key(|i| i.id); // one camera per side
+        found
+    }
+
+    // ---------------------------------------------------------------- Exynos (Samsung SM-T310)
+
+    /// The way of one sensor: sensor → MIPI receiver (CSIS) → FIMC → capture device.
+    struct FimcPath { sensor: Sensor, csis: (u32, String), fimc: (u32, String), video: String }
+    /// All the MIPI receivers, to switch off the links of the others to our FIMC.
+    struct Fimc { media: File, csis: Vec<u32>, paths: Vec<FimcPath> }
+
+    /// Links that start from an entity, as (source entity, source pad, sink entity, sink pad, flags).
+    fn links(media: &File, e: &Entity) -> Vec<(u32, u16, u32, u16, u32)> {
+        let (npads, nlinks) = ((e[13] & 0xffff) as usize, (e[13] >> 16) as usize);
+        let mut pads = vec![Pad::default(); npads.max(1)];
+        let mut links = vec![Link::default(); nlinks.max(1)];
+        let mut q = LinksEnum { entity: e[0], pads: pads.as_mut_ptr(), links: links.as_mut_ptr(), reserved: [0; 4] };
+        if ioctl(media, b'|', 2, &mut q).is_err() {
+            return vec![];
+        }
+        links[..nlinks].iter().map(|l| (l.source.entity, l.source.index, l.sink.entity, l.sink.index, l.flags)).collect()
+    }
+
+    /// The camera interface of the Exynos 4 (`s5p-fimc-md`), if there is one with sensors.
+    fn fimc() -> Option<Fimc> {
+        let mut nodes: Vec<_> = std::fs::read_dir("/dev").ok()?.flatten().map(|d| d.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("media")).collect();
+        nodes.sort();
+        nodes.iter().find_map(|n| {
+            let media = File::options().read(true).write(true).open(format!("/dev/{n}")).ok()?;
+            let mut info = [0u32; 64];
+            ioctl(&media, b'|', 0, &mut info).ok()?;
+            let driver: Vec<u8> = info[..4].iter().flat_map(|w| w.to_ne_bytes()).take_while(|b| *b != 0).collect();
+            if driver != b"s5p-fimc-md" {
+                return None;
+            }
+            let mut all: Vec<(Entity, String, Option<String>)> = vec![];
+            let mut e: Entity = [0; 64];
+            loop {
+                e[0] |= 1 << 31; // the next one
+                if ioctl(&media, b'|', 1, &mut e).is_err() {
                     break;
                 }
-                if q.max_w >= 320 {
-                    sizes.push((q.max_w, q.max_h));
-                }
+                all.push((e, name(&e), node(&e)));
             }
-            sizes.sort();
-            sizes.dedup();
-            (!sizes.is_empty()).then(|| Info { id: s.id, sensor: s.name.split(' ').next().unwrap_or("").to_string(), sizes })
-        }).collect();
-        found.sort_by_key(|i| i.id);
-        found
+            let find = |wanted: &str| all.iter().find(|(_, n, _)| n == wanted).and_then(|(e, _, d)| Some((e[0], d.clone()?)));
+            let csis: Vec<u32> = all.iter().filter(|(_, n, _)| n.starts_with("s5p-mipi-csis.")).map(|(e, _, _)| e[0]).collect();
+            let mut paths = vec![];
+            for (e, name, dev) in all.iter().filter(|(e, _, _)| e[9] == SENSOR) {
+                let Some(dev) = dev.clone() else { continue };
+                // the MIPI receiver is the entity the sensor is linked to; its number says the FIMC
+                let Some(rx) = links(&media, e).iter().find_map(|l| all.iter().find(|(x, n, _)| x[0] == l.2 && n.starts_with("s5p-mipi-csis.")))
+                else { continue };
+                let k = rx.1.trim_start_matches("s5p-mipi-csis.");
+                let (Some(rx_dev), Some(fimc), Some(video)) = (rx.2.clone(), find(&format!("FIMC.{k}")), find(&format!("fimc.{k}.capture"))) else { continue };
+                // which side it looks at: the device tree if it says so (0 front, 1 rear), else the sensor
+                let side = std::fs::read(format!("/sys/class/video4linux/{dev}/device/of_node/orientation")).ok();
+                let front = side.map_or(name.starts_with("sr130pc20"), |v| v == [0, 0, 0, 0]);
+                let sensor = Sensor { id: if front { "front" } else { "rear" }, entity: e[0], name: name.clone(), dev };
+                paths.push(FimcPath { sensor, csis: (rx.0[0], rx_dev), fimc, video: video.1 });
+            }
+            (!paths.is_empty()).then_some(Fimc { media, csis, paths })
+        })
+    }
+
+    /// Turns on the way of one sensor and gives its capture device, ready for `Cif::start`.
+    fn fimc_open(f: Fimc, id: &str, (w, h): (u32, u32)) -> Result<Cif, String> {
+        let p = f.paths.iter().find(|p| p.sensor.id == id).ok_or("This tablet does not have that camera")?;
+        // a FIMC takes pictures from one MIPI receiver only: the others off, then ours on
+        let pad = |entity, index| Pad { entity, index, ..Default::default() };
+        for &rx in f.csis.iter().filter(|&&rx| rx != p.csis.0).chain([&p.csis.0]) {
+            let flags = if rx == p.csis.0 { LINK_ENABLED } else { 0 };
+            let mut l = Link { source: pad(rx, 1), sink: pad(p.fimc.0, 0), flags, ..Default::default() };
+            let r = ioctl(&f.media, b'|', 3, &mut l);
+            if rx == p.csis.0 {
+                r.map_err(ctx("selection"))?;
+            }
+        }
+        // the same format and size all along: the driver checks them when the stream starts
+        for (dev, pad, code) in [(&p.sensor.dev, 0, VYUY8_2X8), (&p.csis.1, 0, VYUY8_2X8), (&p.fimc.1, 0, VYUY8_2X8), (&p.fimc.1, 2, YUYV8_2X8)] {
+            let mut s = SubFormat { which: 1, pad, width: w, height: h, code, field: 1, ..Default::default() };
+            ioctl(&open(&format!("/dev/{dev}"))?, b'V', 5, &mut s).map_err(ctx("resolution"))?;
+            if (s.width, s.height) != (w, h) {
+                return Err(format!("The camera cannot do {w}×{h}"));
+            }
+        }
+        // FIMC turns the YUV 4:2:2 of the sensor into NV12 by itself
+        Cif::start(&p.video, &p.sensor.name, (w, h))
     }
 
     /// Camera turned on; it turns off when it is dropped.
@@ -208,10 +316,13 @@ mod imp {
 
     impl Capture {
         pub fn open(id: &str, size: (u32, u32)) -> Result<Capture, String> {
-            match bus() {
-                Some(bus) => Cif::open(bus, id, size).map(Capture::Cif),
-                None => gc2375h::Capture::open(id, size).map(Capture::Gc2375h),
+            if let Some(bus) = bus() {
+                return Cif::open(bus, id, size).map(Capture::Cif);
             }
+            if let Some(f) = fimc() {
+                return fimc_open(f, id, size).map(Capture::Cif);
+            }
+            gc2375h::Capture::open(id, size).map(Capture::Gc2375h)
         }
 
         /// Next picture, written in `raw`; `false` if it does not arrive within `ms`.
@@ -223,16 +334,12 @@ mod imp {
         }
     }
 
-    /// Camera of the Rockchip interface.
+    /// Capture device in use (Rockchip interface or Exynos FIMC): NV12 pictures in 4 buffers.
     pub struct Cif { dev: File, bufs: Vec<Vec<Map>>, size: (usize, usize), stride: usize, last: Instant }
 
     impl Cif {
         fn open(bus: Bus, id: &str, (w, h): (u32, u32)) -> Result<Cif, String> {
             let on = bus.sensors.iter().find(|s| s.id == id).ok_or("This tablet does not have that camera")?;
-            let ctx = |what: &'static str| move |e: std::io::Error| match e.raw_os_error() {
-                Some(libc::EBUSY) => "Camera in use by another program".to_string(),
-                _ => format!("camera, {what}: {e}"),
-            };
             // One sensor at a time on the shared bus: first the others off, then this one on.
             for s in bus.sensors.iter().filter(|s| s.entity != on.entity).chain([on]) {
                 let pad = |entity| Pad { entity, ..Default::default() };
@@ -247,7 +354,12 @@ mod imp {
                     return Err(format!("The camera cannot do {w}×{h}"));
                 }
             }
-            let dev = open(&format!("/dev/{}", bus.video))?;
+            Cif::start(&bus.video, &on.name, (w, h))
+        }
+
+        /// Asks NV12 of the capture device, gives it 4 buffers and starts it.
+        fn start(video: &str, sensor: &str, (w, h): (u32, u32)) -> Result<Cif, String> {
+            let dev = open(&format!("/dev/{video}"))?;
             // SAFETY: only integers
             let mut f: Format = unsafe { std::mem::zeroed() };
             f.typ = CAP;
@@ -268,7 +380,7 @@ mod imp {
             }
             let mut t = CAP as i32;
             mfc::ioctl(&dev, 1, 18, &mut t).map_err(ctx("start"))?;
-            println!("camera: {} on, {w}x{h}", on.name);
+            println!("camera: {sensor} on, {w}x{h}");
             Ok(Cif { dev, bufs, size: (w as usize, h as usize), stride: (plane[0].bytesperline as usize).max(w as usize), last: Instant::now() })
         }
 
